@@ -1,9 +1,10 @@
 <script lang="ts">
   import { HOME_HASH } from './hash';
-  import { getItem } from '../shared/db';
+  import { getImages, getItem } from '../shared/db';
   import { faviconUrl } from '../shared/favicon';
   import type { Item } from '../shared/types';
-  import { exactTime, formatPublished, itemLabel, kindLabel, relativeTime } from './format';
+  import { exactTime, fileSummary, formatPublished, itemLabel, kindLabel, relativeTime } from './format';
+  import { formatName } from './upload';
   import Grid from './Grid.svelte';
   import { isPlain, isTyping } from './keys';
   import { library } from './library.svelte';
@@ -49,6 +50,17 @@
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
+
+  const upload = $derived(item?.kind === 'upload' ? item.file : undefined);
+
+  /** Opens the untouched original of an uploaded image in a new tab. */
+  async function openOriginal(id: string) {
+    const images = await getImages(id);
+    if (!images) return;
+    const url = URL.createObjectURL(images.viewport);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 
   const similar = $derived(library.loaded && item ? library.similar(item.id) : null);
   const modelOff = $derived(library.model?.state === 'unsupported');
@@ -104,6 +116,8 @@
               {zoomed ? 'Zoom in' : 'Zoom out'}
               <kbd class="key">Z</kbd>
             </button>
+          {:else if upload}
+            <span class="text-faint">{fileSummary(item.screenshot.width, item.screenshot.height, upload.size, formatName(upload.type))}</span>
           {:else}
             <span class="text-faint">The whole visible page</span>
           {/if}
@@ -119,32 +133,36 @@
 
         <NoteField note={item.note} onsave={(note) => library.saveNote(item.id, note)} />
 
-        <div class="flex flex-col gap-2">
-          <a
-            href={item.page.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-sm leading-snug text-ink underline-offset-4 hover:underline">{item.page.title || item.page.url}</a
-          >
-          <span class="flex min-w-0 items-center gap-2 text-xs text-muted">
-            {#if item.page.url}
-              <img
-                src={faviconUrl(item.page.url)}
-                alt=""
-                width="14"
-                height="14"
-                referrerpolicy="no-referrer"
-                class="h-3.5 w-3.5 shrink-0 rounded-[2px]"
-                onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
-              />
-            {/if}
-            <span class="truncate">{item.page.domain}</span>
-          </span>
-        </div>
+        {#if upload}
+          <p class="text-sm leading-snug break-all text-ink">{upload.fileName}</p>
+        {:else}
+          <div class="flex flex-col gap-2">
+            <a
+              href={item.page.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-sm leading-snug text-ink underline-offset-4 hover:underline">{item.page.title || item.page.url}</a
+            >
+            <span class="flex min-w-0 items-center gap-2 text-xs text-muted">
+              {#if item.page.url}
+                <img
+                  src={faviconUrl(item.page.url)}
+                  alt=""
+                  width="14"
+                  height="14"
+                  referrerpolicy="no-referrer"
+                  class="h-3.5 w-3.5 shrink-0 rounded-[2px]"
+                  onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
+                />
+              {/if}
+              <span class="truncate">{item.page.domain}</span>
+            </span>
+          </div>
+        {/if}
 
         <dl class="meta border-t border-rule text-xs">
           <div>
-            <dt>Clipped</dt>
+            <dt>{upload ? 'Added' : 'Clipped'}</dt>
             <dd><time datetime={new Date(item.createdAt).toISOString()} title={exactTime(item.createdAt)}>{relativeTime(item.createdAt, now)}</time></dd>
           </div>
           <div>
@@ -179,7 +197,11 @@
             </button>
             <button type="button" class="btn" onclick={() => (confirming = false)} disabled={deleting}>Cancel</button>
           {:else}
-            <a href={item.page.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
+            {#if upload}
+              <button type="button" class="btn btn-primary" onclick={() => openOriginal(item.id)}>Open original</button>
+            {:else}
+              <a href={item.page.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
+            {/if}
             <button type="button" class="btn" onclick={() => (confirming = true)}>Delete</button>
           {/if}
           {#if deleteFailed}

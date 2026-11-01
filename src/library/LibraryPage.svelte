@@ -1,5 +1,6 @@
 <script lang="ts">
   import Detail from './Detail.svelte';
+  import DropZone from './DropZone.svelte';
   import EmptyLibrary from './EmptyLibrary.svelte';
   import { formatCount } from './format';
   import Grid from './Grid.svelte';
@@ -28,6 +29,7 @@
 
 <svelte:window onscroll={onScroll} />
 
+<DropZone />
 <Header />
 <ModelNote />
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Item } from '../shared/types';
   import { itemHash } from './hash';
-  import { itemLabel } from './format';
+  import { itemLabel, sourceLabel } from './format';
   import { acquireImage, releaseImage } from './images';
   import type { Tile } from './layout';
   import { nearViewport } from './visibility';
@@ -11,7 +11,7 @@
   let src = $state<string | undefined>();
   let failed = $state(false);
   const label = $derived(itemLabel(item));
-  const domain = $derived(item.page.domain);
+  const domain = $derived(sourceLabel(item));
 
   // Hold the crop's URL only while the block is near the viewport.
   let held: string | null = null;

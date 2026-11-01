@@ -3,10 +3,11 @@
 // top and deletions disappear without a reload.
 
 import { allVectors, deleteItem, getItem, getVectors, listItems, updateItem } from '../shared/db';
-import { on, request, type ModelStatus } from '../shared/messages';
+import { emit, on, request, type ModelStatus } from '../shared/messages';
 import { search, similarTo, type Ranked } from '../shared/search';
 import type { Item, ItemVectors } from '../shared/types';
 import { dropImages } from './images';
+import { importFiles, type Rejected } from './upload';
 
 const SEARCH_DEBOUNCE = 150;
 const EVENT_BATCH = 80;
@@ -18,6 +19,11 @@ class Library {
   loaded = $state(false);
   loadError = $state<string | null>(null);
   model = $state.raw<ModelStatus | null>(null);
+
+  /** Dropped files still being stored (phase 1 of an upload). */
+  uploading = $state(0);
+  /** Files from the last drop that weren't added. */
+  rejected = $state.raw<Rejected[]>([]);
 
   /** What is typed in the search field. */
   query = $state('');
@@ -114,6 +120,36 @@ class Library {
     });
     if (updated && !updated.deletedAt) this.#patch([[id, updated, this.vectorsById.get(id)]]);
     if (changed) void request('embed/kick', { to: 'offscreen' }).catch(() => {});
+  }
+
+  /** Adds dropped image files. Each appears as soon as it is stored; embedding follows. */
+  async upload(files: File[]): Promise<void> {
+    this.rejected = [];
+    this.uploading += files.length;
+    let left = files.length;
+    const done = () => {
+      this.uploading -= left;
+      left = 0;
+    };
+    try {
+      const { ids, rejected } = await importFiles(files, {
+        added: (item) => {
+          this.uploading--;
+          left--;
+          this.#patch([[item.id, item, undefined]]);
+        },
+      });
+      done();
+      this.rejected = rejected;
+      if (ids.length) {
+        emit('event/items', { ids }); // other library tabs
+        void request('embed/kick', { to: 'offscreen' }).catch(() => {});
+      }
+    } catch (error) {
+      done();
+      console.error('[ponds] upload failed', error);
+      this.rejected = files.map((f) => ({ name: f.name, reason: 'couldn’t be saved' }));
+    }
   }
 
   async remove(id: string): Promise<void> {

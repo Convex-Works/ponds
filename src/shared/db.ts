@@ -72,6 +72,11 @@ export async function deleteItem(id: string): Promise<void> {
   await Promise.all([tx.objectStore('images').delete(id), tx.objectStore('vectors').delete(id), tx.done]);
 }
 
+/** Replaces an item's images (e.g. an upload's display copy once it is encoded). */
+export async function putImages(images: ItemImages): Promise<void> {
+  await (await db()).put('images', images);
+}
+
 export async function getImages(id: string): Promise<ItemImages | undefined> {
   return (await db()).get('images', id);
 }

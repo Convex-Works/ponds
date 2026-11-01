@@ -3,14 +3,38 @@
 import type { ItemKind } from '../shared/types';
 
 /** What we call a clip in words: its note, else the page title, else what was picked. */
-export function itemLabel(item: { note: string; page: { title: string; domain: string }; context?: { label: string } }): string {
-  return item.note.trim() || item.page.title.trim() || item.context?.label.trim() || item.page.domain || 'Untitled clip';
+export function itemLabel(item: {
+  note: string;
+  page: { title: string; domain: string };
+  context?: { label: string };
+  file?: { fileName: string };
+}): string {
+  return (
+    item.note.trim() ||
+    item.page.title.trim() ||
+    item.context?.label.trim() ||
+    item.file?.fileName ||
+    item.page.domain ||
+    'Untitled clip'
+  );
+}
+
+/** The quiet second line under a block: the site, or "Upload" for dropped images. */
+export function sourceLabel(item: { kind: ItemKind; page: { domain: string } }): string {
+  return item.kind === 'upload' ? 'Upload' : item.page.domain;
+}
+
+/** "4032 × 3024 · 3.1 MB · JPEG" for an uploaded file. */
+export function fileSummary(width: number, height: number, bytes: number, format: string): string {
+  const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${width} × ${height} · ${size} · ${format}`;
 }
 
 const KIND_LABELS: Record<ItemKind, string> = {
   element: 'Picked element',
   region: 'Dragged area',
   page: 'Whole page',
+  upload: 'Uploaded image',
 };
 
 export function kindLabel(kind: ItemKind): string {

@@ -16,8 +16,20 @@ export interface Rect {
  * - `element`: picked on the page by pointing and clicking
  * - `region`: a rectangle dragged on the page
  * - `page`: the whole visible page, clipped from the popup
+ * - `upload`: an image file dropped onto the library
  */
-export type ItemKind = 'element' | 'region' | 'page';
+export type ItemKind = 'element' | 'region' | 'page' | 'upload';
+
+/** The file an `upload` item came from. */
+export interface UploadSource {
+  fileName: string;
+  /** e.g. `image/jpeg`. */
+  type: string;
+  /** Bytes. */
+  size: number;
+  /** The file's own modification time, epoch ms. */
+  lastModified: number;
+}
 
 /** What we know about the page an item came from. */
 export interface PageMeta {
@@ -82,7 +94,10 @@ export interface Item {
 
   /** Optional note typed by the user. */
   note: string;
+  /** For `upload` items: url and domain are empty, title comes from the file name. */
   page: PageMeta;
+  /** Only for `upload` items. */
+  file?: UploadSource;
   context?: ElementContext;
   /** Defuddle Markdown of the page. Search and embedding context only; never shown as an article. */
   content: string;
@@ -92,7 +107,7 @@ export interface Item {
   screenshot: { width: number; height: number; dpr: number };
   /**
    * The clipped area in screenshot (image) pixels, with the crop padding
-   * applied and clamped to the image. `null` for `page` items (whole viewport).
+   * applied and clamped to the image. `null` for `page` and `upload` items (whole image).
    */
   crop: Rect | null;
   /** The selection itself without padding, in screenshot pixels. `null` for `page` items. */
@@ -110,9 +125,12 @@ export interface Item {
 /** Image blobs for an item, kept apart from the item so listing stays light. */
 export interface ItemImages {
   id: string;
-  /** The whole visible viewport at save time, WebP. */
+  /** The whole visible viewport at save time, WebP. For `upload` items, the original file untouched. */
   viewport: Blob;
-  /** The crop area cut from the viewport, WebP. Same as viewport for `page` items. */
+  /**
+   * The crop area cut from the viewport, WebP. Same as viewport for `page`
+   * items. For `upload` items, a display copy no larger than 2048px.
+   */
   crop: Blob;
 }
 

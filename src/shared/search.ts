@@ -189,7 +189,7 @@ function buildIndex(item: Item): ItemIndex {
     title: page.title,
     context: c ? [c.label, c.text, c.alt ?? '', ...c.headings].join(' ') : '',
     domain: page.domain,
-    site: [page.site ?? '', page.author ?? '', path].join(' '),
+    site: [page.site ?? '', page.author ?? '', path, item.file?.fileName ?? ''].join(' '),
     description: page.description ?? '',
     content: item.content.slice(0, KEYWORD_CONTENT_CHARS),
   };

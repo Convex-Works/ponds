@@ -47,6 +47,7 @@
       </p>
     {/if}
     <p>To keep the whole visible page, click Ponds in the toolbar and choose Clip page.</p>
+    <p>You can also drop image files anywhere on this page to add them.</p>
   </div>
 </section>
 
