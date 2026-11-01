@@ -40,6 +40,8 @@ export interface Requests {
     kind: 'element' | 'region';
     note: string;
     rect: Rect;
+    /** `innerWidth`/`innerHeight` at save time, to map CSS pixels onto the screenshot. */
+    viewport: { width: number; height: number };
     context: ElementContext;
     anchor?: Anchor;
     response: SaveResult;
