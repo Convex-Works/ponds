@@ -69,6 +69,8 @@ export default defineConfig({
     minimum_chrome_version: '124',
     // `favicon` reads Chrome's local favicon cache, so the library never fetches from the source site.
     permissions: ['activeTab', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'favicon'],
+    // End-to-end test builds only: automation can't press the shortcut that grants activeTab.
+    ...(process.env.PONDS_E2E ? { host_permissions: ['<all_urls>'] } : {}),
     commands: {
       'start-selection': {
         suggested_key: { default: 'Ctrl+Period', mac: 'MacCtrl+Period' },

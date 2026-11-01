@@ -117,6 +117,9 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
     void cantCaptureHere(tabId);
     return { ok: false, error: "Ponds can't capture this page." };
   }
+  // captureVisibleTab shoots whatever tab is showing in the window, so never
+  // save another tab's pixels under this page's name.
+  if (!tab.active) return { ok: false, error: 'Switch to the page you want to clip and try again.' };
 
   let bitmap: ImageBitmap;
   let extracted: PageExtract | null;
