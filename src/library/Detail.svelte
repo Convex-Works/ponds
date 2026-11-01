@@ -151,7 +151,7 @@
             <dt>Kind</dt>
             <dd>{kindLabel(item.kind)}</dd>
           </div>
-          {#if item.page.site && item.page.site !== item.page.domain}
+          {#if item.page.site && item.page.site !== item.page.domain && item.page.site !== item.page.author}
             <div>
               <dt>Site</dt>
               <dd>{item.page.site}</dd>
