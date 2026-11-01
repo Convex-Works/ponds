@@ -35,6 +35,7 @@ const KIND_LABELS: Record<ItemKind, string> = {
   region: 'Dragged area',
   page: 'Whole page',
   upload: 'Uploaded image',
+  image: 'Saved image',
 };
 
 export function kindLabel(kind: ItemKind): string {

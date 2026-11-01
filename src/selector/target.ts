@@ -36,6 +36,11 @@ const GROUP =
   '[role=region],[role=dialog],[role=row],[role=grid],[role=table],[role=tablist],[role=listitem],' +
   '[role=cell],[role=gridcell],[role=columnheader]';
 
+/** Pictures, which count at any size. */
+const PICTURE = 'img,picture,video,canvas';
+/** A box painted with an image (sites like X draw photos this way). */
+const BACKGROUND_PICTURE = /url\(|image-set\(/;
+
 const SVG = 'http://www.w3.org/2000/svg';
 const TRANSPARENT = /^transparent$|,\s*0\)$|\/\s*0\)$/;
 
@@ -43,25 +48,64 @@ const TRANSPARENT = /^transparent$|,\s*0\)$|\/\s*0\)$/;
 export type Skip = (element: Element) => boolean;
 
 /**
- * The elements at a point, top first. Frames are turned off for pointer
- * events while selecting (so their clicks don't go through), which also
- * hides them from `elementsFromPoint`; they are added back here when the
- * topmost hit contains one under the point.
+ * What can be seen at a point: the topmost element, never something it
+ * covers (a link under a lightbox's backdrop). Normally that is one
+ * `elementFromPoint` call; `Scan.target` then walks up its ancestors. Only
+ * when the topmost element paints nothing there (an invisible overlay laid
+ * over an image, as some sites do) do we look underneath, and then only
+ * through layers that paint nothing.
+ *
+ * Frames are turned off for pointer events while selecting (so their clicks
+ * don't go through), which hides them from hit testing; they are put back
+ * here when the topmost hit contains one under the point.
  */
-function elementsAt(x: number, y: number, skip: Skip, frames: Element[]): Element[] {
-  const hits = document.elementsFromPoint(x, y).filter((element) => !skip(element));
-  const top = hits[0];
-  if (top) {
-    for (const frame of frames) {
-      if (!top.contains(frame)) continue;
-      const r = frame.getBoundingClientRect();
-      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
-        hits.unshift(frame);
-        break;
-      }
-    }
+function elementsAt(x: number, y: number, skip: Skip, frames: Element[], paint: Paint): Element[] {
+  const top = document.elementFromPoint(x, y);
+  if (!top) return [];
+  const hit = skip(top) || !paint.paints(top) ? seeThrough(x, y, skip, paint) : top;
+  if (!hit) return [];
+  for (const frame of frames) {
+    if (!hit.contains(frame)) continue;
+    const r = frame.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return [frame];
   }
-  return hits;
+  return [hit];
+}
+
+/**
+ * The first element at the point that paints something, top down. Everything
+ * above it painted nothing, so nothing hides it; anything below it is hidden.
+ */
+function seeThrough(x: number, y: number, skip: Skip, paint: Paint): Element | undefined {
+  for (const element of document.elementsFromPoint(x, y)) {
+    if (skip(element)) continue;
+    const name = element.localName;
+    if (name === 'body' || name === 'html') return undefined;
+    if (paint.paints(element)) return element;
+  }
+  return undefined;
+}
+
+/** Whether an element shows anything of its own, remembered for one scan. */
+class Paint {
+  private known = new Map<Element, boolean>();
+
+  paints(element: Element): boolean {
+    let paints = this.known.get(element);
+    if (paints === undefined) {
+      paints = measurePaint(element);
+      this.known.set(element, paints);
+    }
+    return paints;
+  }
+}
+
+function measurePaint(element: Element): boolean {
+  const style = getComputedStyle(element);
+  // Invisible things (a transparent <img> over a background image) show nothing.
+  if (style.visibility !== 'visible' || style.opacity === '0') return false;
+  if (element.namespaceURI === SVG || element.matches(MEDIA) || element.matches(CONTROL)) return true;
+  return ownText(element) || boxed(style);
 }
 
 /**
@@ -71,6 +115,7 @@ function elementsAt(x: number, y: number, skip: Skip, frames: Element[]): Elemen
  */
 export function targetAt(x: number, y: number, skip: Skip, frames: Element[], radius = MAGNET): Target | undefined {
   const scan = new Scan(skip);
+  const paint = new Paint();
   const width = innerWidth;
   const height = innerHeight;
   const found = new Map<Element, Rect>();
@@ -78,7 +123,7 @@ export function targetAt(x: number, y: number, skip: Skip, frames: Element[], ra
     const px = x + dx;
     const py = y + dy;
     if (px < 0 || py < 0 || px >= width || py >= height) continue;
-    for (const hit of elementsAt(px, py, skip, frames)) {
+    for (const hit of elementsAt(px, py, skip, frames, paint)) {
       const element = scan.target(hit);
       if (element && !found.has(element)) found.set(element, scan.box(element));
     }
@@ -178,6 +223,8 @@ class Scan {
     if (r.width < 2 || r.height < 2) return 0;
     const style = getComputedStyle(element);
     if (style.visibility !== 'visible' || style.opacity === '0') return 0;
+    // A big image is still the image (a lightbox, a hero photo), not layout.
+    if (element.matches(PICTURE) || BACKGROUND_PICTURE.test(style.backgroundImage)) return 4;
     if (!this.wide && r.width * r.height > innerWidth * innerHeight * LAYOUT_SHARE) return 0;
     if (element.matches(CONTROL) || element.matches(MEDIA)) return 4;
     if (element.matches(CONTENT) || ownText(element)) return 3;
@@ -266,7 +313,11 @@ export function kindOf(element: Element): string {
     const type = element.getAttribute('type') ?? 'text';
     return type === 'checkbox' || type === 'radio' ? type : type === 'button' || type === 'submit' ? 'button' : 'field';
   }
-  return TAGS[element.localName] ?? (ownText(element) ? 'text' : 'box');
+  const tag = TAGS[element.localName];
+  if (tag) return tag;
+  if (ownText(element)) return 'text';
+  // A box painted with a photo (X draws images this way) is an image.
+  return BACKGROUND_PICTURE.test(getComputedStyle(element).backgroundImage) ? 'image' : 'box';
 }
 
 /**

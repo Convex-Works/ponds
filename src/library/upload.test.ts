@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { countImages, fitWithin, imageTypeOf, needsDisplayCopy, titleFromFileName } from './upload';
+import { countImages, titleFromFileName } from './upload';
+import { fitWithin, imageTypeOf, needsDisplayCopy } from '../shared/image';
 import { fileSummary, itemLabel, sourceLabel } from './format';
 
 describe('titleFromFileName', () => {

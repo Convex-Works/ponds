@@ -17,8 +17,18 @@ export interface Rect {
  * - `region`: a rectangle dragged on the page
  * - `page`: the whole visible page, clipped from the popup
  * - `upload`: an image file dropped onto the library
+ * - `image`: an image saved from a page with "Save Image to Ponds", fetched at full size
  */
-export type ItemKind = 'element' | 'region' | 'page' | 'upload';
+export type ItemKind = 'element' | 'region' | 'page' | 'upload' | 'image';
+
+/** The original of an `image` item, as fetched from the page. */
+export interface ImageSource {
+  src: string;
+  /** e.g. `image/jpeg`. */
+  type: string;
+  /** Bytes. */
+  size: number;
+}
 
 /** The file an `upload` item came from. */
 export interface UploadSource {
@@ -98,6 +108,8 @@ export interface Item {
   page: PageMeta;
   /** Only for `upload` items. */
   file?: UploadSource;
+  /** Only for `image` items. */
+  image?: ImageSource;
   context?: ElementContext;
   /** Defuddle Markdown of the page. Search and embedding context only; never shown as an article. */
   content: string;
@@ -107,7 +119,7 @@ export interface Item {
   screenshot: { width: number; height: number; dpr: number };
   /**
    * The clipped area in screenshot (image) pixels, with the crop padding
-   * applied and clamped to the image. `null` for `page` and `upload` items (whole image).
+   * applied and clamped to the image. `null` for `page`, `upload` and `image` items (whole image).
    */
   crop: Rect | null;
   /** The selection itself without padding, in screenshot pixels. `null` for `page` items. */
@@ -125,7 +137,10 @@ export interface Item {
 /** Image blobs for an item, kept apart from the item so listing stays light. */
 export interface ItemImages {
   id: string;
-  /** The whole visible viewport at save time, WebP. For `upload` items, the original file untouched. */
+  /**
+   * The whole visible viewport at save time, WebP. For `upload` and `image`
+   * items, the original image untouched.
+   */
   viewport: Blob;
   /**
    * The crop area cut from the viewport, WebP. Same as viewport for `page`

@@ -46,6 +46,25 @@ export interface Requests {
     anchor?: Anchor;
     response: SaveResult;
   };
+  /**
+   * "Save Image to Ponds" from the context menu, sent by the injected image
+   * script. The background fetches the original; when it can't, it crops a
+   * screenshot around `rect` instead. Answers as soon as the item is certain
+   * to be saved, so the note panel can show at once.
+   */
+  'capture/image': {
+    to: 'background';
+    /** The image's URL, as the context menu reported it. */
+    src: string;
+    /** The image on screen in viewport CSS pixels, or null when it couldn't be found. */
+    rect: Rect | null;
+    viewport: { width: number; height: number };
+    context: ElementContext;
+    anchor?: Anchor;
+    response: SaveResult;
+  };
+  /** Sets an item's note (the note panel after "Save Image to Ponds"). The item is embedded again. */
+  'item/note': { to: 'background'; id: string; note: string; response: boolean };
   /** Clip the whole visible page (popup "Clip page"). */
   'capture/page': { to: 'background'; tabId: number; note: string; response: SaveResult };
   /** Run Defuddle on a tab and return what it found (popup metadata). `null` when the page can't be read. */

@@ -623,7 +623,7 @@ function clip(rect: Rect): Rect {
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 /** Constructed sheets aren't subject to the page's CSP `style-src`; a <style> is the fallback. */
-function adopt(root: ShadowRoot, css: string) {
+export function adopt(root: ShadowRoot, css: string) {
   try {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);

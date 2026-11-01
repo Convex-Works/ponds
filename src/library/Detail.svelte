@@ -52,6 +52,8 @@
   });
 
   const upload = $derived(item?.kind === 'upload' ? item.file : undefined);
+  /** The untouched original of an uploaded or saved image (kept as the item's viewport image). */
+  const original = $derived(item?.file ?? item?.image);
 
   /** Opens the untouched original of an uploaded image in a new tab. */
   async function openOriginal(id: string) {
@@ -116,8 +118,8 @@
               {zoomed ? 'Zoom in' : 'Zoom out'}
               <kbd class="key">Z</kbd>
             </button>
-          {:else if upload}
-            <span class="text-faint">{fileSummary(item.screenshot.width, item.screenshot.height, upload.size, formatName(upload.type))}</span>
+          {:else if original}
+            <span class="text-faint">{fileSummary(item.screenshot.width, item.screenshot.height, original.size, formatName(original.type))}</span>
           {:else}
             <span class="text-faint">The whole visible page</span>
           {/if}
@@ -201,6 +203,9 @@
               <button type="button" class="btn btn-primary" onclick={() => openOriginal(item.id)}>Open original</button>
             {:else}
               <a href={item.page.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
+              {#if original}
+                <button type="button" class="btn" onclick={() => openOriginal(item.id)}>Open image</button>
+              {/if}
             {/if}
             <button type="button" class="btn" onclick={() => (confirming = true)}>Delete</button>
           {/if}

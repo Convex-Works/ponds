@@ -5,14 +5,18 @@ import { addItem, updateItem } from '@/shared/db';
 import { uuidv7 } from '@/shared/ids';
 import { emit, handle, type RequestMessage, type SaveResult } from '@/shared/messages';
 import { getSettings } from '@/shared/settings';
-import { SCHEMA_VERSION, type Item, type PageExtract, type PageMeta } from '@/shared/types';
+import { displayCopy, needsDisplayCopy } from '@/shared/image';
+import { SCHEMA_VERSION, type Anchor, type ElementContext, type Item, type PageExtract, type PageMeta, type Rect } from '@/shared/types';
 import { kickEmbedding } from './offscreen';
 import { cropBoxes } from './capture/crop';
 import { canCapture, cantCaptureHere } from './capture/pages';
 import { captureErrorMessage, captureViewport, encodeWebp } from './capture/screenshot';
+import { fetchImage, type FetchedImage } from './capture/fetch-image';
 
 const SELECTOR = '/content-scripts/selector.js';
 const EXTRACT = '/content-scripts/extract.js';
+const IMAGE_SCRIPT = '/content-scripts/image.js';
+const SAVE_IMAGE_MENU = 'save-image';
 const LIBRARY = '/library.html';
 
 /** What the selector's `main()` returns (see `src/entrypoints/selector.content.ts`). */
@@ -24,12 +28,24 @@ export function setupCapture(): void {
     void (tab?.id !== undefined ? Promise.resolve(tab) : activeTab()).then((t) => t && startSelection(t));
   });
 
+  // Menus persist across worker restarts; recreate them when the extension is installed or updated.
+  browser.runtime.onInstalled.addListener(() => {
+    void browser.contextMenus.removeAll().then(() =>
+      browser.contextMenus.create({ id: SAVE_IMAGE_MENU, title: 'Save Image to Ponds', contexts: ['image'] }),
+    );
+  });
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId === SAVE_IMAGE_MENU && tab && info.srcUrl) void startImageSave(tab, info.frameId ?? 0, info.srcUrl);
+  });
+
   handle('background', {
     'capture/start': async ({ tabId }) => {
       await startSelection(await browser.tabs.get(tabId));
     },
     'capture/save': (message, sender) => saveSelection(message, sender),
     'capture/page': ({ tabId, note }) => savePage(tabId, note),
+    'capture/image': (message, sender) => saveImage(message, sender),
+    'item/note': ({ id, note }) => setNote(id, note),
     'page/extract': async ({ tabId }) => {
       const tab = await browser.tabs.get(tabId);
       return canCapture(tab.url) ? extract(tabId) : null;
@@ -74,40 +90,169 @@ async function saveSelection(
   }
 
   try {
-    const { cropPadding } = await getSettings();
-    const boxes = cropBoxes(message.rect, message.viewport, bitmap, cropPadding);
-    if (!boxes) return { ok: false, error: 'The selection is off screen. Scroll it back into view.' };
-    const [viewport, crop] = await Promise.all([encodeWebp(bitmap), encodeWebp(bitmap, boxes.crop)]);
-
-    const now = Date.now();
-    const id = uuidv7(now);
-    const item: Item = {
-      id,
-      schemaVersion: SCHEMA_VERSION,
-      kind: message.kind,
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: null,
-      note: message.note.trim(),
-      page: pageOf(tab),
-      context: message.context,
-      content: '',
-      anchor: message.anchor,
-      screenshot: { width: bitmap.width, height: bitmap.height, dpr: boxes.scale },
-      crop: boxes.crop,
-      selection: boxes.selection,
-      embedding: { state: 'pending' },
-    };
-    await addItem(item, { id, viewport, crop });
+    const id = uuidv7();
+    const stored = await storeCrop(id, tab, bitmap, message);
+    if (!stored.ok) return stored;
     // The selector is waiting, hidden: answer now, read the page afterwards.
     void enrich(tab.id, id);
-    return { ok: true, id };
+    return stored;
   } catch (error) {
     console.error('[ponds] saving failed', error);
     return { ok: false, error: "Couldn't save. Try again." };
   } finally {
     bitmap.close();
   }
+}
+
+interface CropInput {
+  kind: 'element' | 'region';
+  note: string;
+  rect: Rect;
+  viewport: { width: number; height: number };
+  context: ElementContext;
+  anchor?: Anchor;
+}
+
+/** Stores an item cut from a viewport screenshot around `input.rect`. Doesn't close the bitmap. */
+async function storeCrop(id: string, tab: Browser.tabs.Tab, bitmap: ImageBitmap, input: CropInput): Promise<SaveResult> {
+  const { cropPadding } = await getSettings();
+  const boxes = cropBoxes(input.rect, input.viewport, bitmap, cropPadding);
+  if (!boxes) return { ok: false, error: 'The selection is off screen. Scroll it back into view.' };
+  const [viewport, crop] = await Promise.all([encodeWebp(bitmap), encodeWebp(bitmap, boxes.crop)]);
+
+  const now = Date.now();
+  const item: Item = {
+    id,
+    schemaVersion: SCHEMA_VERSION,
+    kind: input.kind,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    note: input.note.trim(),
+    page: pageOf(tab),
+    context: input.context,
+    content: '',
+    ...(input.anchor ? { anchor: input.anchor } : {}),
+    screenshot: { width: bitmap.width, height: bitmap.height, dpr: boxes.scale },
+    crop: boxes.crop,
+    selection: boxes.selection,
+    embedding: { state: 'pending' },
+  };
+  await addItem(item, { id, viewport, crop });
+  return { ok: true, id };
+}
+
+// ── Save Image to Ponds ─────────────────────────────────────────────────
+
+/** Saves still being written after `capture/image` answered; a note waits for them. */
+const savingImages = new Map<string, Promise<boolean>>();
+
+/** The menu click grants activeTab: hand the image's URL to the image script in the frame it was clicked in. */
+async function startImageSave(tab: Browser.tabs.Tab, frameId: number, src: string): Promise<void> {
+  if (tab.id === undefined) return;
+  if (!canCapture(tab.url)) return cantCaptureHere(tab.id);
+  const target = { tabId: tab.id, frameIds: [frameId] };
+  try {
+    await browser.scripting.executeScript({
+      target,
+      func: (url: string) => {
+        (window as Window & { __pondsImageSrc?: string }).__pondsImageSrc = url;
+      },
+      args: [src],
+    });
+    await browser.scripting.executeScript({ target, files: [IMAGE_SCRIPT] });
+  } catch (error) {
+    console.warn('[ponds] image script injection failed', error);
+    await cantCaptureHere(tab.id);
+  }
+}
+
+/**
+ * Fetches the original image and, at the same time, screenshots the tab as a
+ * fallback. Answers as soon as one of them is certain to give an item: right
+ * after the screenshot when there is one, so the note panel shows at once.
+ */
+async function saveImage(message: RequestMessage<'capture/image'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
+  const tab = sender.tab;
+  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No tab to capture.' };
+  const tabId = tab.id;
+  // A screenshot only lines up with the rect in the top frame.
+  const canCrop = message.rect !== null && (sender.frameId ?? 0) === 0;
+  const fetching = fetchImage(message.src);
+  const shot = canCrop ? await captureViewport(tab.windowId).catch(() => null) : null;
+
+  const id = uuidv7();
+  const store = async (): Promise<SaveResult> => {
+    try {
+      const fetched = await fetching;
+      if (fetched) return await storeFetched(id, tab, fetched, message);
+      if (shot) return await storeCrop(id, tab, shot, { kind: 'element', note: '', rect: message.rect!, viewport: message.viewport, context: message.context, ...(message.anchor ? { anchor: message.anchor } : {}) });
+      return { ok: false, error: "Couldn't get this image. Try selecting it with the shortcut instead." };
+    } catch (error) {
+      console.error('[ponds] saving the image failed', error);
+      return { ok: false, error: "Couldn't save. Try again." };
+    } finally {
+      shot?.close();
+    }
+  };
+  const finish = (result: SaveResult) => {
+    if (result.ok) void enrich(tabId, id);
+    return result;
+  };
+
+  if (!shot) return finish(await store());
+  const saving = store().then(finish);
+  savingImages.set(
+    id,
+    saving.then((r) => r.ok),
+  );
+  void saving.finally(() => savingImages.delete(id));
+  return { ok: true, id };
+}
+
+async function storeFetched(id: string, tab: Browser.tabs.Tab, image: FetchedImage, message: RequestMessage<'capture/image'>): Promise<SaveResult> {
+  const display = needsDisplayCopy(image.type, image.blob.size, image.width, image.height)
+    ? await displayCopy(image.blob, image.width, image.height).catch(() => image.blob)
+    : image.blob;
+  const now = Date.now();
+  const item: Item = {
+    id,
+    schemaVersion: SCHEMA_VERSION,
+    kind: 'image',
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    note: '',
+    page: pageOf(tab),
+    image: { src: message.src.startsWith('data:') ? 'data:' : message.src, type: image.type, size: image.blob.size },
+    context: message.context,
+    content: '',
+    ...(message.anchor ? { anchor: message.anchor } : {}),
+    screenshot: { width: image.width, height: image.height, dpr: 1 },
+    crop: null,
+    selection: null,
+    embedding: { state: 'pending' },
+  };
+  await addItem(item, { id, viewport: image.blob, crop: display });
+  return { ok: true, id };
+}
+
+/** Sets a note, waiting for the item if it is still being saved. Re-embeds when it changed. */
+async function setNote(id: string, note: string): Promise<boolean> {
+  if (savingImages.has(id) && !(await savingImages.get(id))) return false;
+  let changed = false;
+  const updated = await updateItem(id, (item) => {
+    const next = note.trim();
+    changed = item.note !== next;
+    item.note = next;
+    if (changed) item.embedding = { ...item.embedding, state: 'pending' };
+  });
+  if (!updated) return false;
+  if (changed) {
+    emit('event/items', { ids: [id] });
+    void kickEmbedding();
+  }
+  return true;
 }
 
 /** The popup's "Clip page": the viewport, uncropped, with the page's content. */

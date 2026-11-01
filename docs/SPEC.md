@@ -77,6 +77,14 @@ Target flow: shortcut → click → (type) → Enter, in under 3 seconds.
 content, with an optional note from the popup. Full-page screenshots are out of scope: they need scroll-and-stitch
 or the `debugger` permission.
 
+**Only what is visible can be selected.** Hover looks at the topmost
+element under each probe point (`elementFromPoint`) and walks up from it, so
+nothing covered by a lightbox, modal or backdrop can win. It looks
+underneath only when the top element paints nothing (an invisible overlay
+laid over an image), and stops at the first layer that paints. Large
+images, videos, canvases and boxes painted with a background image are
+selectable at any size (a lightbox photo is still the photo).
+
 Pages Ponds can't run on (`chrome://`, Chrome Web Store, built-in PDF viewer)
 show a short "can't capture here" message. Cross-origin iframes are treated as
 one opaque box (rectangle capture still works).
@@ -130,6 +138,25 @@ a release tag, is a release step. The model URL is one setting in code.
 Downloading it happens while showing a short
 interactive demo of capturing, on a page made for that purpose. Shows progress
 and retries if interrupted.
+
+## Save Image to Ponds (context menu)
+
+Right-clicking any image offers **Save Image to Ponds** (`contextMenus`; the
+click grants `activeTab`, so still no site permissions):
+
+- The background fetches the **original image** at full size. This works
+  when the image's host allows it (most CDNs) or it is on the tab's own site.
+- At the same moment it screenshots the tab. If the original can't be
+  fetched (private images, `blob:` URLs, SVG), the item becomes a normal
+  element clip cropped from that screenshot.
+- A small panel appears next to the image as soon as the save is certain
+  (about 0.3 s): "Saved to Ponds", with a focused, optional note field.
+  Enter saves the note, Esc closes, clicking elsewhere closes and keeps what
+  was typed. Left untouched, it leaves after 6 seconds. Keys typed into it
+  never reach the page's own shortcuts.
+- Item kind `image`: the original is kept untouched ("Open image" in the
+  detail view) with a 2048px display copy when it is big; page metadata,
+  alt text and figure caption go into search and embedding.
 
 ## Uploading images
 
