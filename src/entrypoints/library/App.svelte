@@ -1,1 +1,5 @@
-<main class="p-6">Ponds · library</main>
+<script lang="ts">
+  import LibraryPage from '@/library/LibraryPage.svelte';
+</script>
+
+<LibraryPage />
