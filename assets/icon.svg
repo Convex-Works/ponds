@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2563eb"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">P</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Ponds: a pond seen at an angle, the bank in white around dark water.
+       The black tile holds on light toolbars; the white bank on dark ones. -->
+  <rect width="128" height="128" rx="28" fill="#000"/>
+  <ellipse cx="64" cy="72" rx="48" ry="26" fill="#fff"/>
+  <ellipse cx="64" cy="65" rx="29" ry="14" fill="#000"/>
 </svg>
