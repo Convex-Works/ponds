@@ -11,6 +11,7 @@
   import { REPO_URL, openShortcutSettings, watchShortcut } from '@/shell/browser';
   import { formatBytes, type FormattedShortcut } from '@/shell/format';
   import { createModel } from '@/shell/model.svelte';
+  import BackupPanel from '@/backup/BackupPanel.svelte';
 
   const PADDING_MAX = 96;
 
@@ -58,6 +59,10 @@
   </header>
 
   <h1 class="pt-8 pb-10 text-[32px] leading-[1.1] font-semibold tracking-[-0.02em] text-ink">Settings</h1>
+
+  <Section title="Backup folder">
+    <BackupPanel />
+  </Section>
 
   <Section title="Crop padding">
     <p class="max-w-[52ch]">Space kept around what you select, so a clip doesn’t end tight against its edges.</p>
@@ -142,6 +147,6 @@
         >Source on GitHub</a
       >
     </p>
-    <p class="mt-1">Everything stays on this device. No telemetry.</p>
+    <p class="mt-1">Ponds sends no clips to a server. If you choose a synced backup folder, its provider handles syncing. No telemetry.</p>
   </Section>
 </main>

@@ -51,7 +51,7 @@ async function drain(): Promise<boolean> {
         console.warn('[ponds] embedding failed for', item.id, error);
         const failed = await updateItem(item.id, (it) => {
           it.embedding = { state: 'failed', error: error instanceof Error ? error.message : String(error) };
-        });
+        }, false);
         if (failed) emit('event/items', { ids: [item.id] });
       }
     }
@@ -67,11 +67,12 @@ async function embedOne(id: string): Promise<void> {
   const { key, visual, meaning } = await embedItem(item, images.crop);
 
   // Deleted while we worked: don't bring its vectors back.
-  if (!(await getItem(id))) return;
+  const current = await getItem(id);
+  if (!current || current.updatedAt !== item.updatedAt || current.embedding.state !== 'pending') return;
   await putVectors({ id, model: key, visual, meaning });
   await updateItem(id, (it) => {
     it.embedding = { state: 'done', model: key, updatedAt: Date.now() };
-  });
+  }, false);
   emit('event/items', { ids: [id] });
 }
 
@@ -95,7 +96,7 @@ async function markStale(): Promise<number> {
   for (const id of stale) {
     await updateItem(id, (it) => {
       if (!it.deletedAt && it.embedding.state === 'done') it.embedding = { ...it.embedding, state: 'pending' };
-    });
+    }, false);
   }
   if (stale.length) emit('event/items', { ids: stale });
   return stale.length;

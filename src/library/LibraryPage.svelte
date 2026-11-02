@@ -1,5 +1,6 @@
 <script lang="ts">
   import Detail from './Detail.svelte';
+  import BackupNotice from '@/backup/BackupNotice.svelte';
   import DropZone from './DropZone.svelte';
   import EmptyLibrary from './EmptyLibrary.svelte';
   import { formatCount } from './format';
@@ -32,6 +33,7 @@
 <DropZone />
 <Header />
 <ModelNote />
+<BackupNotice />
 
 <main>
   {#if route.itemId !== null}

@@ -6,6 +6,9 @@
 import { emit, handle } from '@/shared/messages';
 import { embedQuery, getStatus, onStatus, startLoad } from '@/embedding/model';
 import { kickQueue } from '@/embedding/queue';
+import { runBackup } from '@/backup/service';
+
+let backupJob: Promise<void> | undefined;
 
 onStatus((status) => {
   emit('event/model', { status });
@@ -13,6 +16,10 @@ onStatus((status) => {
 });
 
 handle('offscreen', {
+  'backup/kick': ({ force }) => {
+    if (!backupJob) backupJob = runBackup(force).catch((error) => console.warn('[ponds] backup failed', error)).finally(() => { backupJob = undefined; });
+    return true;
+  },
   'model/status': () => getStatus(),
   'model/load': () => startLoad(),
   'embed/kick': () => {

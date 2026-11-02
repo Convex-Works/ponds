@@ -28,8 +28,8 @@ export async function ensureOffscreen(): Promise<void> {
       url: OFFSCREEN_PATH,
       // No reason fits ML inference exactly; WORKERS is what Transformers.js extensions use
       // (ONNX Runtime may spawn workers). The document is never closed by Chrome for this reason.
-      reasons: ['WORKERS'],
-      justification: 'Runs the on-device embedding model (WebGPU) that makes saved items searchable.',
+      reasons: ['WORKERS', 'BLOBS'],
+      justification: 'Runs on-device search and writes clip image blobs to the user’s chosen backup folder.',
     })
     .catch(async (error: unknown) => {
       // Lost a race with another creator (e.g. after a worker restart).

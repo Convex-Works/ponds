@@ -75,6 +75,7 @@ export interface Requests {
   'offscreen/ensure': { to: 'background'; response: void };
 
   // ── answered by offscreen ──
+  'backup/kick': { to: 'offscreen'; force?: boolean; response: boolean };
   /** Start loading the model if it isn't loaded or loading. Returns the current status. */
   'model/load': { to: 'offscreen'; response: ModelStatus };
   'model/status': { to: 'offscreen'; response: ModelStatus };

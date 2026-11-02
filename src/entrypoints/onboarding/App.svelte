@@ -10,6 +10,7 @@
   import { formatBytes, type FormattedShortcut } from '@/shell/format';
   import { createModel } from '@/shell/model.svelte';
   import Demo from './Demo.svelte';
+  import BackupPanel from '@/backup/BackupPanel.svelte';
 
   let shortcut = $state<FormattedShortcut | null | undefined>(undefined);
   let gpu = $state<'checking' | 'ok' | 'missing'>('checking');
@@ -65,6 +66,10 @@
       finds it again by what it shows or what it’s about.
     </p>
   </div>
+
+  <Section title="Your backup folder">
+    <BackupPanel />
+  </Section>
 
   <Demo {shortcut} />
 
