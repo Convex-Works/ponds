@@ -13,6 +13,7 @@
   import { createModel } from '@/shell/model.svelte';
   import { createVaultStatus } from '@/vault/status.svelte';
   import VaultPanel from '@/vault/VaultPanel.svelte';
+  import XSettings from '@/x/XSettings.svelte';
 
   const PADDING_MAX = 96;
 
@@ -111,6 +112,8 @@
     </div>
     <p class="mt-3 max-w-[52ch]">Starts selecting on the page you’re on. Chrome keeps extension shortcuts in its own settings.</p>
   </Section>
+
+  <XSettings />
 
   <Section title="Search model">
     <dl class="grid max-w-[440px] grid-cols-[110px_1fr] gap-y-2.5">

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { parseTimeline } from './timeline';
+
+const user = { rest_id: '42', core: { screen_name: 'Ada', name: 'Ada L' } };
+const tweet = (id: string, legacy: object = {}, rest: object = {}) => ({
+  __typename: 'Tweet',
+  rest_id: id,
+  core: { user_results: { result: user } },
+  legacy: { full_text: `Post ${id}`, created_at: 'Mon Feb 03 10:00:00 +0000 2025', ...legacy },
+  ...rest,
+});
+const entry = (result: object, id = 'tweet-1', content: object = {}) => ({ entryId: id, content: { itemContent: { tweet_results: { result } }, ...content } });
+const page = (...entries: object[]) => ({
+  data: { bookmark_timeline_v2: { timeline: { instructions: [{ type: 'TimelineAddEntries', entries }] } } },
+});
+const cursor = { entryId: 'cursor-bottom-1', content: { cursorType: 'Bottom', value: 'next' } };
+
+describe('parseTimeline', () => {
+  it('reads a post and its pictures, dropping the link X appends for them', () => {
+    const media = [{ media_url_https: 'https://pbs.twimg.com/media/a.jpg', ext_alt_text: 'A chair' }, { media_url_https: 'http://elsewhere.test/b.jpg' }];
+    const { posts, end, recognized } = parseTimeline(page(entry(tweet('1', { full_text: 'Tom &amp; Jerry https://t.co/abc', extended_entities: { media } })), cursor));
+    expect(recognized).toBe(true);
+    expect(end).toBe(false);
+    expect(posts).toEqual([
+      {
+        id: '1',
+        handle: 'Ada',
+        name: 'Ada L',
+        text: 'Tom & Jerry',
+        published: '2025-02-03T10:00:00.000Z',
+        media: [{ url: 'https://pbs.twimg.com/media/a.jpg', alt: 'A chair' }],
+      },
+    ]);
+  });
+
+  it('keeps a trailing link when the post has no media, and prefers the long form of the text', () => {
+    expect(parseTimeline(page(entry(tweet('1', { full_text: 'See https://t.co/abc' })))).posts[0]!.text).toBe('See https://t.co/abc');
+    const long = tweet('2', {}, { note_tweet: { note_tweet_results: { result: { text: 'The whole long post' } } } });
+    expect(parseTimeline(page(entry(long))).posts[0]!.text).toBe('The whole long post');
+  });
+
+  it('takes the original of a repost, and unwraps posts with visibility limits', () => {
+    const repost = tweet('1', { retweeted_status_result: { result: tweet('2') } });
+    expect(parseTimeline(page(entry(repost))).posts[0]!.id).toBe('2');
+    expect(parseTimeline(page(entry({ __typename: 'TweetWithVisibilityResults', tweet: tweet('3') }))).posts[0]!.id).toBe('3');
+  });
+
+  it('finds posts in conversation modules and skips ads and tombstones', () => {
+    const module = { entryId: 'conversation-1', content: { items: [{ item: { itemContent: { tweet_results: { result: tweet('1') } } } }] } };
+    const ad = entry(tweet('2'), 'promoted-1', { promotedMetadata: {} });
+    const gone = entry({ __typename: 'TweetTombstone' }, 'tweet-3');
+    expect(parseTimeline(page(module, ad, gone)).posts.map((p) => p.id)).toEqual(['1']);
+  });
+
+  it('reads the format X’s current web app uses', () => {
+    const current = {
+      __typename: 'Tweet',
+      rest_id: '1885000000000000000',
+      core: { user_results: { result: { user: { core: { screen_name: 'Ada', name: 'Ada L' } } } } },
+      full_text: 'New format https://t.co/abc',
+      media_entities2: [{ media_url_https: 'https://pbs.twimg.com/media/a.jpg', ext_alt_text: 'A chair' }],
+      quoted_tweet_results: { result: tweet('9') },
+    };
+    const item = { __typename: 'TimelineTweet', tweet_results: { result: current } };
+    const instruction = {
+      __typename: 'TimelineAddEntries',
+      entries: [
+        { entry_id: 'tweet-1', content: { __typename: 'TimelineTimelineItem', content: item } },
+        { entry_id: 'conversation-1', content: { items: [{ item: { content: { tweet_results: { result: tweet('2') } } } }] } },
+        { entry_id: 'promoted-1', content: { content: { promoted_metadata: {}, tweet_results: { result: tweet('3') } } } },
+        { entry_id: 'b', content: { __typename: 'TimelineTimelineCursor', cursor_type: 'Bottom', value: 'next' } },
+      ],
+    };
+    const { posts, end } = parseTimeline({ data: { search_by_raw_query: { bookmarks_search_timeline: { timeline: { instructions: [instruction] } } } } });
+    expect(end).toBe(false);
+    expect(posts.map((p) => p.id)).toEqual(['1885000000000000000', '2']);
+    expect(posts[0]).toMatchObject({ handle: 'Ada', name: 'Ada L', text: 'New format', media: [{ url: 'https://pbs.twimg.com/media/a.jpg', alt: 'A chair' }] });
+    expect(posts[0]!.published).toBe('2025-01-30T16:19:56.263Z');
+
+    const last = { __typename: 'TimelineAddEntries', entries: [{ entry_id: 'x', content: { cursor_type: 'Top', value: 't' } }] };
+    expect(parseTimeline({ timeline: { instructions: [last] } }).end).toBe(true);
+    expect(parseTimeline(page(entry({ ...current, core: undefined }))).posts).toEqual([]);
+  });
+
+  it('takes the original of a repost in the current format', () => {
+    const repost = tweet('1', { retweeted_status_results: { result: tweet('2') } });
+    expect(parseTimeline(page(entry(repost))).posts[0]!.id).toBe('2');
+  });
+
+  it('ends at a page of only cursors or when X terminates the list, not at an empty response', () => {
+    expect(parseTimeline(page(cursor)).end).toBe(true);
+    const terminated = { timeline: { instructions: [{ type: 'TimelineTerminateTimeline', direction: 'Bottom' }] } };
+    expect(parseTimeline(terminated).end).toBe(true);
+    expect(parseTimeline({ data: {} })).toEqual({ posts: [], end: false, recognized: false });
+    expect(parseTimeline(null).recognized).toBe(false);
+  });
+});

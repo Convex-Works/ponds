@@ -1,0 +1,177 @@
+// Clipping from X: a post as it is bookmarked, and syncing all of them.
+//
+// Ponds has no site access by default. Turning either feature on asks for x.com
+// (`X_ACCESS`), and only then do two scripts run there: x-bridge sees X's own
+// traffic in the page, and x-watch passes what matters here. Nothing is ever
+// requested from X; the sync opens the bookmarks page and scrolls it, so the
+// site itself asks for each page.
+
+import { browser } from 'wxt/browser';
+import { getVaultConfig, listClips } from '@/shared/db';
+import { emit, handle, type XSync } from '@/shared/messages';
+import { uuidv7 } from '@/shared/ids';
+import { getSettings, watchSettings } from '@/shared/settings';
+import { renderCard } from '@/x/card';
+import { clipKey, missingClips, postSource, X_ACCESS } from '@/x/post';
+import type { XPost } from '@/x/timeline';
+import { queue, vaultOrOnboarding } from './capture';
+import { fetchImage } from './capture/fetch-image';
+
+/** X sends this on to wherever bookmarks live now (`/i/history`). */
+const BOOKMARKS = 'https://x.com/i/bookmarks';
+const SCRIPT_IDS = ['x-bridge', 'x-watch'];
+const SYNC_KEY = 'xSync';
+const IDLE: XSync = { state: 'idle', saved: 0, failed: 0 };
+/** X has sent nothing for this long: signed out, rate limited, or the tab isn't in front. */
+const STALL_MS = 60_000;
+
+// Handlers overlap, and each reads then writes the sync or the library.
+let tail: Promise<unknown> = Promise.resolve();
+function serial<T>(task: () => Promise<T>): Promise<T> {
+  const run = tail.then(task);
+  tail = run.catch(() => {});
+  return run;
+}
+
+export function setupX(): void {
+  handle('background', {
+    'x/bookmarked': ({ post }) => serial(() => clipBookmarked(post)),
+    'x/page': (page, sender) => serial(() => syncPage(page, sender.tab?.id)),
+    'x/tick': (_, sender) => serial(() => tick(sender.tab?.id)),
+    'x/sync/status': () => readSync(),
+    'x/sync/start': () => serial(startSync),
+    'x/sync/stop': () =>
+      serial(async () => {
+        const sync = await readSync();
+        return sync.state === 'running' ? finish(sync, 'stopped') : sync;
+      }),
+  });
+
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void serial(async () => {
+      const sync = await readSync();
+      if (sync.state === 'running' && sync.tabId === tabId) await finish(sync, 'stopped');
+    });
+  });
+
+  watchSettings(() => void serial(updateScripts));
+  void serial(updateScripts);
+}
+
+/** The scripts run on x.com only while something needs them and access is still granted. */
+async function updateScripts(): Promise<void> {
+  try {
+    const [settings, sync] = await Promise.all([getSettings(), readSync()]);
+    const wanted = (settings.clipXBookmarks || sync.state === 'running') && (await browser.permissions.contains(X_ACCESS));
+    const running = (await browser.scripting.getRegisteredContentScripts({ ids: SCRIPT_IDS })).length > 0;
+    if (wanted === running) return;
+    if (!wanted) return await browser.scripting.unregisterContentScripts({ ids: SCRIPT_IDS });
+    const page = { matches: ['https://x.com/*'], runAt: 'document_start' as const };
+    await browser.scripting.registerContentScripts([
+      { ...page, id: 'x-bridge', js: ['content-scripts/x-bridge.js'], world: 'MAIN' },
+      { ...page, id: 'x-watch', js: ['content-scripts/x-watch.js'] },
+    ]);
+  } catch (error) {
+    console.warn('[ponds] could not update the X scripts', error);
+  }
+}
+
+// ── Clipping ────────────────────────────────────────────────────────────
+
+/** The full-size picture, or X's default size where there is no original. */
+async function fetchMedia(url: string) {
+  return (await fetchImage(`${url}?name=orig`)) ?? (await fetchImage(url));
+}
+
+/** Saves what's missing from `posts`, and says how many clips were saved and how many couldn't be. */
+async function clipPosts(posts: XPost[]): Promise<{ saved: number; failed: number }> {
+  const known = new Set((await listClips()).map(clipKey));
+  const result = { saved: 0, failed: 0 };
+  for (const post of posts) {
+    const source = postSource(post);
+    for (const media of missingClips(post, known)) {
+      try {
+        const image = media ? await fetchMedia(media.url) : await renderCard(post);
+        if (!image) throw new Error(`Couldn't fetch ${media?.url}`);
+        const now = Date.now();
+        await queue(
+          {
+            id: uuidv7(now),
+            kind: media ? 'image' : 'page',
+            createdAt: now,
+            note: '',
+            tabTitle: source.title,
+            source,
+            content: post.text,
+            ...(media ? { imageUrl: media.url } : {}),
+            context: { kind: 'post', label: `post by @${post.handle}`, text: '', headings: [], ...(media?.alt ? { alt: media.alt } : {}) },
+          },
+          image,
+        );
+        result.saved++;
+      } catch (error) {
+        console.warn('[ponds] could not clip a post', source.url, error);
+        result.failed++;
+      }
+    }
+  }
+  return result;
+}
+
+async function clipBookmarked(post: XPost): Promise<void> {
+  if ((await getSettings()).clipXBookmarks && (await getVaultConfig())) await clipPosts([post]);
+}
+
+// ── Sync ────────────────────────────────────────────────────────────────
+
+async function readSync(): Promise<XSync> {
+  return ((await browser.storage.session.get(SYNC_KEY))[SYNC_KEY] as XSync | undefined) ?? IDLE;
+}
+
+async function writeSync(sync: XSync): Promise<XSync> {
+  await browser.storage.session.set({ [SYNC_KEY]: sync });
+  emit('event/x-sync', { sync });
+  return sync;
+}
+
+async function startSync(): Promise<XSync> {
+  const current = await readSync();
+  if (current.state === 'running' || !(await vaultOrOnboarding())) return current;
+  // Known before it navigates, so the first page can't arrive ahead of it. The
+  // tab comes to the front: X only loads more of a list when it's on screen.
+  const tab = await browser.tabs.create({ url: 'about:blank', active: true });
+  const sync = await writeSync({ ...IDLE, state: 'running', tabId: tab.id, lastPageAt: Date.now() });
+  await updateScripts();
+  await browser.tabs.update(tab.id!, { url: BOOKMARKS });
+  return sync;
+}
+
+async function finish(sync: XSync, state: 'done' | 'stopped' | 'failed', error?: string): Promise<XSync> {
+  const { tabId, lastPageAt: _, ...rest } = sync;
+  const finished = await writeSync({ ...rest, state, ...(error ? { error } : {}) });
+  await updateScripts();
+  // A failed sync leaves its tab, which shows what went wrong (a sign-in, say).
+  if (state !== 'failed' && tabId !== undefined) await browser.tabs.remove(tabId).catch(() => {});
+  return finished;
+}
+
+async function syncPage(page: { posts: XPost[]; end: boolean; error?: string }, tabId: number | undefined): Promise<void> {
+  const sync = await readSync();
+  if (sync.state !== 'running' || sync.tabId !== tabId) return;
+  if (page.error) {
+    await finish(sync, 'failed', page.error);
+    return;
+  }
+  const { saved, failed } = await clipPosts(page.posts);
+  const next = await writeSync({ ...sync, saved: sync.saved + saved, failed: sync.failed + failed, lastPageAt: Date.now() });
+  if (page.end) await finish(next, 'done');
+}
+
+/** Asked by each X page as it loads, then every few seconds by the one a sync is scrolling: only that one gets `true`. */
+async function tick(tabId: number | undefined): Promise<boolean> {
+  const sync = await readSync();
+  if (sync.state !== 'running' || sync.tabId !== tabId) return false;
+  if (Date.now() - (sync.lastPageAt ?? 0) < STALL_MS) return true;
+  await finish(sync, 'failed', 'X stopped sending bookmarks. Check you’re signed in and keep the tab in front, then try again.');
+  return false;
+}

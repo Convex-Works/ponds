@@ -25,7 +25,8 @@ first.
 1. **Nothing runs on a page until the shortcut is pressed.** No content script
    that runs on every page. The selector is injected on demand with
    `activeTab` + `scripting`, so installing shows no warning about reading
-   every site.
+   every site. The one opt-in exception is [X bookmarks](#x-bookmarks), which
+   asks for x.com when it's turned on.
 2. **The selector appears with no lag the user can notice.** The injected
    script is small vanilla TypeScript with no framework, and comes with its
    styles. Target: under 100 ms from key press to the first highlight.
@@ -173,6 +174,34 @@ click grants `activeTab`, so still no site permissions):
   is big. Page metadata, alt text and figure caption go into search and
   embedding.
 
+## X bookmarks
+
+Off by default. Turning on either feature below asks for access to `x.com`
+and `pbs.twimg.com` (optional host permissions, so the install shows none). Only
+then do two scripts run, on x.com only, registered at runtime and removed when
+nothing needs them. `x-bridge` runs in the page to see what X's web app receives;
+it never sends a request of its own. `x-watch` passes on what matters.
+
+- **Clip posts when you bookmark them** (Settings): when X's app saves a
+  bookmark, the post is clipped. Saving a bookmark only sends X the post's id, so
+  `x-bridge` remembers the last 2,000 posts it saw. A post it hasn't seen, or one
+  bookmarked on another device or in a tab opened before this was turned on, is
+  left for a sync.
+- **Sync X bookmarks** (Settings, experimental): opens X's bookmarks in a new
+  tab and scrolls it every 3 seconds, so X loads each page itself. Bookmarks and
+  saved posts are the same list on X. It ends when X says the list is over, and
+  stops with an explanation on a rate limit, or after 60 seconds without a page.
+  X only loads more of a list on screen, so the tab has to stay in front.
+
+Each picture in a post becomes an `image` clip, fetched at full size. A post
+with no pictures becomes a `page` clip whose image is a card with its text. A
+video or GIF is saved as its still. The post's text is the clip's `page.md`.
+Anything already in the library, by image URL or post URL, is skipped, so a sync
+can be run again. A clip deleted from the library comes back on the next sync.
+
+X's web app has no public contract, and its operation names and JSON change.
+`src/x/timeline.ts` and `x-bridge` accept both of the formats seen so far.
+
 ## Adding image files
 
 Any image in the vault folder is a clip (clip kind `file`). There are two ways
@@ -229,6 +258,7 @@ and aren't supported yet.
   asks), clips waiting to be written, and choosing another folder
 - Crop padding around the selection
 - Shortcut (link to `chrome://extensions/shortcuts`)
+- X bookmarks: clip posts when they're bookmarked; sync them all (experimental)
 
 ## Stack
 
