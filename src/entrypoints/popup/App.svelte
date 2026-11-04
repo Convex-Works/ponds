@@ -39,9 +39,7 @@
   const model = createModel();
 
   const modelLine = $derived(
-    model.status?.state === 'loading'
-      ? 'Preparing search. Clips save in the meantime.'
-      : `Downloading the search model${model.summary.percent === null ? '' : `, ${model.summary.percent}%`}. Clips save in the meantime.`,
+    `Setting up search${model.summary.percent === null ? '' : `, ${model.summary.percent}%`}. You can keep clipping.`,
   );
   const capturable = $derived(tab !== null && canCaptureUrl(tab.url) && extract !== null);
   const meta = $derived(extract?.meta);
@@ -158,23 +156,19 @@
 
   {#if model.status?.state === 'downloading' || model.status?.state === 'loading'}
     <div class="border-b border-rule">
-      <ProgressBar value={model.summary.percent} label="Search model" thickness={1} />
+      <ProgressBar value={model.summary.percent} label="Setting up search" thickness={1} />
       <p class="px-4 py-1.5 text-xxs text-muted">{modelLine}</p>
     </div>
-  {:else if model.status?.state === 'unsupported'}
-    <p class="border-b border-rule px-4 py-2 text-xxs text-muted">
-      Search needs WebGPU, which this browser lacks. Clips still save.
-    </p>
   {:else if model.status?.state === 'error'}
     <div class="flex items-center justify-between gap-2 border-b border-rule py-1.5 pr-2 pl-4 text-xxs">
-      <span class="text-danger">The search model didn’t load.</span>
+      <span class="text-danger">Search couldn’t be set up.</span>
       <Button variant="quiet" size="sm" onclick={() => model.load()}>Retry</Button>
     </div>
   {/if}
 
   {#if hasVault === false}
     <section class="p-4">
-      <p class="font-medium text-ink">Choose a folder for your library to start clipping</p>
+      <p class="font-medium text-ink">Choose a folder to start clipping</p>
       <Button variant="primary" size="lg" block class="mt-3" onclick={openOnboarding}>Choose a folder</Button>
     </section>
   {:else}
@@ -200,9 +194,9 @@
 
       {#if !capturable && !extracting}
         <div class="mt-4 border-t border-rule pt-3">
-          <p class="font-medium text-ink">Ponds can’t capture this page</p>
+          <p class="font-medium text-ink">Ponds can’t clip this page</p>
           <p class="mt-1 text-[12px] leading-[1.45] text-muted">
-            Browser pages, the Chrome Web Store and PDF files are closed to extensions. Any other page works.
+            Extensions can’t run on browser pages, extension stores or PDFs.
           </p>
         </div>
       {:else if extracting}

@@ -50,10 +50,10 @@
     {#if gpu !== 'missing' && (modelState === 'downloading' || modelState === 'loading')}
       <a href="#model" class="flex w-[220px] flex-col gap-1.5 text-[12px] text-muted hover:text-ink">
         <span class="flex justify-between tabular-nums">
-          <span>{modelState === 'loading' ? 'Preparing search' : 'Downloading search'}</span>
+          <span>Setting up search</span>
           {#if model.summary.percent !== null}<span>{model.summary.percent}%</span>{/if}
         </span>
-        <ProgressBar value={modelState === 'loading' ? 100 : model.summary.percent} label="Search model download" thickness={1} />
+        <ProgressBar value={modelState === 'loading' ? 100 : model.summary.percent} label="Setting up search" thickness={1} />
       </a>
     {:else if gpu !== 'missing' && modelState === 'ready'}
       <span class="text-[12px] text-muted">Search ready</span>
@@ -65,9 +65,8 @@
       Clip anything you see on the web.
     </h1>
     <p class="mt-5 max-w-[56ch] text-[16px] leading-[1.55] text-muted">
-      Press {#if shortcut}<ShortcutKeys {shortcut} size="sm" />{:else}{keysText}{/if} on any page, point at the part you
-      want and press Enter. Ponds keeps a screenshot of it, and later
-      finds it again by what it shows or what it’s about.
+      Press {#if shortcut}<ShortcutKeys {shortcut} size="sm" />{:else}{keysText}{/if} on any page, then click what you
+      want to keep. Find it later by what it shows or what it’s about.
     </p>
   </div>
 
@@ -78,13 +77,13 @@
   <Demo {shortcut} />
 
   <div class="mt-16">
-    <Section title="Search model" id="model">
+    <Section title="Search" id="model">
       {#if gpu === 'missing'}
         <div class="max-w-[60ch]">
-          <p class="text-ink">Ponds needs WebGPU to search, and this browser isn’t offering it.</p>
+          <p class="text-ink">This browser can’t search by meaning.</p>
           <p class="mt-1.5">
-            Clips still save, but search won’t work until WebGPU does. Update Chrome, then open chrome://gpu and look for
-            “WebGPU: Hardware accelerated”. Some older graphics drivers turn it off.
+            Clips still save, and search by words still works. To turn it on, update your browser, then open chrome://gpu
+            and check that WebGPU says “Hardware accelerated”. Older graphics drivers can block it.
           </p>
           <div class="mt-3">
             <Button size="sm" onclick={() => openBrowserPage('chrome://gpu')}>Open chrome://gpu</Button>
@@ -92,25 +91,23 @@
         </div>
       {:else}
         <p class="max-w-[60ch]">
-          Search runs on this device. It needs a one-time download of several hundred megabytes, which stays here: nothing
-          you clip leaves your computer.
+          Search runs on your computer after a one-time download of up to 900 MB. Ponds never uploads your clips.
         </p>
 
         <div class="mt-5 max-w-[560px]" aria-live="polite">
           {#if modelState === 'ready'}
-            <p class="text-ink">Ready. Search works offline from now on.</p>
+            <p class="text-ink">Ready. Search works offline.</p>
           {:else if modelState === 'error'}
-            <p class="text-ink">The download stopped.</p>
-            {#if model.status?.error}<p class="mt-1 text-[13px] text-faint">{model.status.error}</p>{/if}
+            <p class="text-ink">Search couldn’t be set up.</p>
             <div class="mt-3"><Button size="sm" onclick={() => model.load()}>Retry</Button></div>
           {:else if modelState === 'unsupported'}
-            <p class="text-ink">This browser can’t run the search model (WebGPU is missing). Clips still save.</p>
+            <p class="text-ink">This browser can’t search by meaning. Clips still save.</p>
           {:else}
-            <ProgressBar value={modelState === 'loading' ? 100 : model.summary.percent} label="Search model download" />
+            <ProgressBar value={modelState === 'loading' ? 100 : model.summary.percent} label="Setting up search" />
             <div class="mt-2 flex items-baseline justify-between gap-4 text-[13px] tabular-nums">
               <span class="text-ink">
                 {#if modelState === 'loading'}
-                  Downloaded. Preparing it on your graphics card.
+                  Almost ready
                 {:else if progress && progress.total > 0}
                   {formatBytes(progress.loaded)} of {formatBytes(progress.total)}
                 {:else}
@@ -122,7 +119,7 @@
               {/if}
             </div>
             <p class="mt-3 text-[13px] text-faint">
-              You can close this tab. The download carries on, and the library shows how far it’s got.
+              You can close this tab. The download keeps going.
             </p>
           {/if}
         </div>
@@ -135,8 +132,7 @@
         <Button size="sm" onclick={openShortcutSettings}>Change shortcut</Button>
       </div>
       <p class="mt-3 max-w-[60ch]">
-        The Ponds button in the toolbar does the rest: select on the page, clip the whole page with an optional note, or
-        open your library.
+        The Ponds button in your toolbar can also clip everything on screen or open your library.
       </p>
     </Section>
 
@@ -148,7 +144,6 @@
         </div>
       {:else}
         <p class="max-w-[60ch] text-ink">Ponds needs a folder for your library first.</p>
-        <p class="mt-1.5 max-w-[60ch]">Choose one above, then press {keysText} on any page and click something.</p>
         <div class="mt-4">
           <a href="#folder" class="text-ink underline underline-offset-2">Choose a folder</a>
         </div>

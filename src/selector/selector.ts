@@ -327,7 +327,7 @@ export function startSelector(onGone: () => void): Selector {
   function compose(next: Picked) {
     picked = next;
     mode = 'composing';
-    what.textContent = next.kind === 'element' ? next.target.label : 'region';
+    what.textContent = next.kind === 'element' ? next.target.label : 'area';
     keys.textContent = next.kind === 'element' ? '⌥↑↓ · ↵ save · esc' : '↵ save · esc';
     err.hidden = true;
     composer.hidden = false;
@@ -353,7 +353,7 @@ export function startSelector(onGone: () => void): Selector {
     let anchor: Anchor | undefined;
     if (picked.kind === 'element') {
       const element = picked.target.element;
-      if (!element.isConnected) return showError('That element is gone from the page. Pick it again.');
+      if (!element.isConnected) return showError('That part of the page changed. Pick it again.');
       kind = 'element';
       rect = elementBox(element);
       context = elementContext(element);

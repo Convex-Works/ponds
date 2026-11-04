@@ -6,7 +6,7 @@
   import { formatName, imageTypeOf } from '../shared/image';
   import type { Clip } from '../shared/types';
   import { TRASH_DAYS } from '../vault/format';
-  import { clipLabel, exactTime, fileSummary, folderOf, formatPublished, kindLabel, relativeTime } from './format';
+  import { clipLabel, exactTime, fileSummary, folderOf, formatPublished, relativeTime } from './format';
   import Grid from './Grid.svelte';
   import { originalFile } from './images';
   import { isPlain, isTyping } from './keys';
@@ -127,9 +127,7 @@
               {zoomed ? 'Zoom in' : 'Zoom out'}
               <kbd class="key">Z</kbd>
             </button>
-          {:else if clip.kind === 'page'}
-            <span class="text-faint">The whole visible page</span>
-          {:else}
+          {:else if clip.kind !== 'page'}
             <span class="text-faint"
               >{fileSummary(clip.image.width, clip.image.height, clip.image.size, formatName(imageTypeOf({ type: '', name: clip.image.path }) ?? ''))}</span
             >
@@ -181,10 +179,6 @@
             <dt>{isFile ? 'Added' : 'Clipped'}</dt>
             <dd><time datetime={new Date(clip.createdAt).toISOString()} title={exactTime(clip.createdAt)}>{relativeTime(clip.createdAt, now)}</time></dd>
           </div>
-          <div>
-            <dt>Kind</dt>
-            <dd>{kindLabel(clip.kind)}</dd>
-          </div>
           {#if source?.site && source.site !== source.domain && source.site !== source.author}
             <div>
               <dt>Site</dt>
@@ -214,7 +208,7 @@
         <div class="flex flex-wrap items-center gap-2">
           {#if confirming}
             <p class="w-full text-xs text-ink" role="alert">
-              Move this clip to the trash? Its image file goes to the trash in your library folder for {TRASH_DAYS} days.
+              Move this clip to the trash? It’s kept in your library folder for {TRASH_DAYS} days.
             </p>
             <button type="button" class="btn btn-danger" onclick={confirmDelete} disabled={deleting}>
               {deleting ? 'Moving…' : 'Move to trash'}
@@ -242,15 +236,15 @@
     <section class="mt-16 border-t border-rule pt-5 pb-16" aria-labelledby="similar-heading">
       <h2 id="similar-heading" class="mb-5 text-sm text-ink">Similar</h2>
       {#if modelOff}
-        <p class="text-sm text-muted">Similar clips need WebGPU, which this browser doesn’t have.</p>
+        <p class="text-sm text-muted">Similar clips aren’t available in this browser.</p>
       {:else if similar === null}
         {#if library.failed.has(clip.id)}
-          <p class="text-sm text-muted">This clip couldn’t be indexed, so there’s nothing to compare it with.</p>
+          <p class="text-sm text-muted">Ponds couldn’t process this clip, so it can’t find similar ones.</p>
         {:else}
           <p class="text-sm text-muted" role="status">Finding similar clips…</p>
         {/if}
       {:else if similar.length === 0}
-        <p class="text-sm text-muted">Nothing similar yet. It fills in as you clip more.</p>
+        <p class="text-sm text-muted">Nothing similar yet.</p>
       {:else}
         {#key clip.id}
           <Grid clips={similar} label="Similar clips" />

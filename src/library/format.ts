@@ -1,7 +1,7 @@
 // Text shown in the library. Pure.
 
 import { baseName, clipTitle } from '../shared/clip';
-import type { Clip, ClipKind } from '../shared/types';
+import type { Clip } from '../shared/types';
 
 /** What we call a clip in words: its note, else its title, else what was picked, else its file name. */
 export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'>): string {
@@ -23,7 +23,7 @@ export function folderOf(path: string): string {
 
 /** The quiet second line under a block: the site, or for image files the folder they're in. */
 export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'image'>): string {
-  if (clip.kind === 'file') return baseName(folderOf(clip.image.path)) || 'Vault';
+  if (clip.kind === 'file') return baseName(folderOf(clip.image.path)) || 'Library folder';
   return clip.source?.domain ?? '';
 }
 
@@ -31,18 +31,6 @@ export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'image'>): stri
 export function fileSummary(width: number, height: number, bytes: number, format: string): string {
   const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${width} × ${height} · ${size} · ${format}`;
-}
-
-const KIND_LABELS: Record<ClipKind, string> = {
-  element: 'Picked element',
-  region: 'Dragged area',
-  page: 'Whole page',
-  image: 'Saved image',
-  file: 'Image file',
-};
-
-export function kindLabel(kind: ClipKind): string {
-  return KIND_LABELS[kind] ?? kind;
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [

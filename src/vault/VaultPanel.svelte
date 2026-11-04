@@ -48,18 +48,16 @@
   {#if folderHelp.help}
     <FolderHelp help={folderHelp.help} />
   {:else}
-    <p class="text-ink">
-      Your library is a folder of ordinary image files that you own. Open, rename or add images in Finder or Explorer,
-      and Ponds keeps up.
-    </p>
-    <p class="mt-2">
-      Ponds keeps its notes about each clip in a hidden <code class="text-ink">.ponds</code> folder inside it. Choose a
-      folder in Documents, or in iCloud Drive, Dropbox or another synced folder. Give each browser its own folder.
-    </p>
-
     {#if !status}
-      <p class="mt-5" role="status">{vault.error ?? 'Checking the library folder…'}</p>
+      <p role="status">{vault.error ?? 'Checking the library folder…'}</p>
     {:else if status.state === 'none'}
+      <p class="text-ink">
+        Ponds keeps your clips as ordinary images in a folder you choose. Open, rename or add images any time.
+      </p>
+      <p class="mt-2">
+        A new Ponds folder in Documents works well, or one in iCloud Drive or Dropbox to sync it. Use it from one browser
+        at a time.
+      </p>
       <div class="mt-5">
         <Button variant="primary" disabled={working} onclick={choose}>{working ? 'Opening…' : 'Choose a folder'}</Button>
       </div>
@@ -67,7 +65,7 @@
         <p class="mt-3 text-[13px]">{count(status.queued, 'clip', 'clips')} you’ve saved so far will go there.</p>
       {/if}
     {:else}
-      <dl class="mt-5 grid max-w-[440px] grid-cols-[110px_1fr] gap-y-2.5" aria-live="polite">
+      <dl class="grid max-w-[440px] grid-cols-[120px_1fr] gap-y-2.5" aria-live="polite">
         <dt>Folder</dt>
         <dd class="break-all text-ink">{status.name}</dd>
         <dt>Status</dt>
@@ -85,28 +83,24 @@
               <Button size="sm" disabled={working} onclick={choose}>Choose again</Button>
             </span>
             <span class="mt-1 block text-[13px] text-faint">
-              {status.error ?? 'It may have been moved, renamed or disconnected.'}
+              It may have been moved, renamed or disconnected.
             </span>
           {/if}
         </dd>
         {#if status.queued}
           <dt>Waiting</dt>
-          <dd class="text-ink">{count(status.queued, 'clip', 'clips')} to write to the folder</dd>
+          <dd class="text-ink">{count(status.queued, 'clip', 'clips')} to save to the folder</dd>
         {/if}
         {#if status.damaged}
           <dt>Unreadable</dt>
-          <dd class="text-ink">
-            {count(status.damaged, 'clip record', 'clip records')} couldn’t be read and {status.damaged === 1
-              ? 'was'
-              : 'were'} left as is
-          </dd>
+          <dd class="text-ink">Ponds couldn’t read the details of {count(status.damaged, 'clip', 'clips')}. Nothing was changed.</dd>
         {/if}
       </dl>
       <div class="mt-5">
         <Button disabled={working} onclick={choose}>Choose another folder</Button>
       </div>
       <p class="mt-3 text-[13px] text-faint">
-        Ponds then reads the new folder. Clips already in the old folder stay there.
+        Clips in this folder won’t move to the new one.
       </p>
     {/if}
     {#if error}<p class="mt-3 text-[13px] text-ink" role="alert">{error}</p>{/if}

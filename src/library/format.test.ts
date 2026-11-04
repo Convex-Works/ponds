@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Clip } from '../shared/types';
-import { clipLabel, folderOf, formatBytes, formatCount, formatNumber, formatShortcut, kindLabel, shortcutKeys, isMacPlatform, relativeTime, sourceLabel } from './format';
+import { clipLabel, folderOf, formatBytes, formatCount, formatNumber, formatShortcut, shortcutKeys, isMacPlatform, relativeTime, sourceLabel } from './format';
 
 describe('formatShortcut', () => {
   it('spells the manifest default for macOS', () => {
@@ -65,7 +65,7 @@ describe('sourceLabel', () => {
   it('names the site for clips from a page', () => expect(sourceLabel(page)).toBe('example.com'));
   it('names the folder an image file is in', () => {
     expect(sourceLabel(file('moodboard/2024/a.jpg'))).toBe('2024');
-    expect(sourceLabel(file('a.jpg'))).toBe('Vault');
+    expect(sourceLabel(file('a.jpg'))).toBe('Library folder');
   });
 });
 
@@ -74,10 +74,6 @@ describe('folderOf', () => {
     expect(folderOf('moodboard/2024/a.jpg')).toBe('moodboard/2024');
     expect(folderOf('a.jpg')).toBe('');
   });
-});
-
-describe('kindLabel', () => {
-  it('names image files', () => expect(kindLabel('file')).toBe('Image file'));
 });
 
 describe('formatBytes', () => {

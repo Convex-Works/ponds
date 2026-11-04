@@ -108,7 +108,7 @@ async function saveSelection(
   sender: Browser.runtime.MessageSender,
 ): Promise<SaveResult> {
   const tab = sender.tab;
-  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No tab to capture.' };
+  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
 
   let bitmap: ImageBitmap;
   try {
@@ -204,7 +204,7 @@ async function startImageSave(tab: Browser.tabs.Tab, frameId: number, src: strin
  */
 async function saveImage(message: RequestMessage<'capture/image'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
   const tab = sender.tab;
-  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No tab to capture.' };
+  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
   const tabId = tab.id;
   // A screenshot only lines up with the rect in the top frame.
   const canCrop = message.rect !== null && (sender.frameId ?? 0) === 0;
@@ -271,7 +271,7 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
   const tab = await browser.tabs.get(tabId);
   if (!canCapture(tab.url) || tab.windowId === undefined) {
     void cantCaptureHere(tabId);
-    return { ok: false, error: "Ponds can't capture this page." };
+    return { ok: false, error: "Ponds can't clip this page." };
   }
   // captureVisibleTab shoots whatever tab is showing in the window, so never
   // save another tab's pixels under this page's name.

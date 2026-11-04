@@ -11,13 +11,12 @@
 
 {#if status?.state === 'unsupported'}
   <p class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
-    This browser can’t run the search model because WebGPU isn’t available, so search by meaning and similar clips
-    are off. Search by words still works.
+    This browser can’t search by meaning or find similar clips. Search by words still works.
   </p>
 {:else if status?.state === 'downloading'}
   <div class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
     <span>
-      Downloading the search model{#if status.progress}, {formatBytes(status.progress.loaded)} of {formatBytes(
+      Setting up search{#if status.progress}, {formatBytes(status.progress.loaded)} of {formatBytes(
           status.progress.total,
         )}{/if}. Search by words works in the meantime.
     </span>
@@ -25,7 +24,7 @@
       <span
         class="mt-1.5 block h-px w-full max-w-xs bg-rule"
         role="progressbar"
-        aria-label="Model download"
+        aria-label="Setting up search"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}

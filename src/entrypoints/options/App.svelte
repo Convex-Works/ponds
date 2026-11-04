@@ -66,11 +66,9 @@
     <VaultPanel {vault} />
   </Section>
 
-  <Section title="Crop padding">
-    <p class="max-w-[52ch]">Space kept around what you select, so a clip doesn’t end tight against its edges.</p>
-
-    <div class="mt-5 flex max-w-[440px] items-center gap-4">
-      <label for="padding" class="sr-only">Crop padding in pixels</label>
+  <Section title="Space around clips">
+    <div class="flex max-w-[440px] items-center gap-4">
+      <label for="padding" class="sr-only">Space around clips in pixels</label>
       <input
         id="padding"
         type="range"
@@ -109,19 +107,17 @@
       <ShortcutKeys {shortcut} unset="No shortcut set" />
       <Button size="sm" onclick={openShortcutSettings}>Change</Button>
     </div>
-    <p class="mt-3 max-w-[52ch]">Starts selecting on the page you’re on. Chrome keeps extension shortcuts in its own settings.</p>
   </Section>
 
-  <Section title="Search model">
-    <dl class="grid max-w-[440px] grid-cols-[110px_1fr] gap-y-2.5">
+  <Section title="Search">
+    <dl class="grid max-w-[440px] grid-cols-[120px_1fr] gap-y-2.5">
       <dt>Status</dt>
       <dd class="text-ink">
         {#if modelState === 'error'}
           <span class="flex items-center gap-3">
-            Couldn’t load
+            Couldn’t set up
             <Button size="sm" onclick={() => model.load()}>Retry</Button>
           </span>
-          {#if model.status?.error}<span class="mt-1 block text-[13px] text-faint">{model.status.error}</span>{/if}
         {:else if modelState === 'idle'}
           <span class="flex items-center gap-3">
             Not downloaded
@@ -132,16 +128,13 @@
         {:else}
           {model.summary.label}
           {#if modelState === 'downloading'}
-            <span class="mt-2 block"><ProgressBar value={model.summary.percent} label="Search model download" /></span>
+            <span class="mt-2 block"><ProgressBar value={model.summary.percent} label="Setting up search" /></span>
           {/if}
         {/if}
       </dd>
-      <dt>Storage used</dt>
+      <dt>Browser storage</dt>
       <dd class="text-ink tabular-nums">{usage === null ? '…' : formatBytes(usage)}</dd>
     </dl>
-    <p class="mt-3 max-w-[52ch] text-[13px] text-faint">
-      The browser keeps the model and caches Ponds can rebuild from your library folder.
-    </p>
   </Section>
 
   <Section title="About">
@@ -152,7 +145,8 @@
       >
     </p>
     <p class="mt-1">
-      Ponds sends no clips to a server. If your library folder is synced, its provider handles syncing. No telemetry.
+      Ponds never uploads your clips and collects no usage data. A folder in iCloud Drive or Dropbox syncs through that
+      service.
     </p>
   </Section>
 </main>
