@@ -32,7 +32,7 @@ const shown = new Map<number, { timer: ReturnType<typeof setTimeout>; title: str
  */
 export async function cantCaptureHere(tabId: number | undefined): Promise<void> {
   const action = browser.action;
-  const title = "Ponds can't capture this page";
+  const title = "Ponds can't clip this page";
   try {
     const key = tabId ?? -1;
     const previous = shown.get(key);

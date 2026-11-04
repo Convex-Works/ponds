@@ -50,10 +50,10 @@
     { title: 'Press', keys: true },
     {
       title: variant === 'drag' ? 'Drag a box over anything' : 'Point at something',
-      detail: variant === 'drag' ? 'Works on video, canvas and odd layouts' : '↑ widens to what’s around it',
+      detail: variant === 'drag' ? 'For video, or anything hard to point at' : '↑ widens to what’s around it',
     },
     { title: 'Click, add a note, Enter', detail: 'The note is optional' },
-    { title: 'Find it in your library', detail: 'Search it later by what it shows or means' },
+    { title: 'Find it in your library' },
   ]);
 
   const STILL_FRAMES: { variant: Variant; phase: Phase; typed: string; caption: string }[] = [

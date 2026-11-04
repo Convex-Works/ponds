@@ -139,13 +139,13 @@ export function summarizeModel(status: ModelStatus | null | undefined): ModelSum
       return { label: percent === null ? 'Downloading' : `Downloading, ${percent}%`, percent, busy: true, problem: false };
     }
     case 'loading':
-      return { label: 'Preparing on the GPU', percent: null, busy: true, problem: false };
+      return { label: 'Almost ready', percent: null, busy: true, problem: false };
     case 'ready':
       return { label: 'Ready', percent: null, busy: false, problem: false };
     case 'unsupported':
       return { label: 'Needs WebGPU', percent: null, busy: false, problem: true };
     case 'error':
-      return { label: 'Couldn’t load', percent: null, busy: false, problem: true };
+      return { label: 'Couldn’t set up', percent: null, busy: false, problem: true };
   }
 }
 
