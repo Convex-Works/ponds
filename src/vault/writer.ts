@@ -1,0 +1,209 @@
+// Ponds' own changes to the vault: writing queued clips (the outbox),
+// editing records and moving deleted clips to the trash. Runs in the
+// offscreen document only, one change at a time (see service.ts).
+
+import { baseName } from '../shared/clip';
+import {
+  completeOutbox,
+  deleteClips,
+  deleteFileEntries,
+  discardOutbox,
+  getClip,
+  getOutbox,
+  listClips,
+  listOutbox,
+  putClips,
+  putFileEntries,
+  updateOutbox,
+} from '../shared/db';
+import type { ClipPatch } from '../shared/messages';
+import { emit } from '../shared/messages';
+import { sha256 } from '../shared/sha256';
+import type { Clip, OutboxEntry } from '../shared/types';
+import { alternativePath, ClipFormatError, clipDir, EXTENSIONS, NEW_CLIPS_DIR, TRASH_DIR, validPath, VIEWPORT_FILE } from './format';
+import { copyDir, copyFile, dirAt, isNotFound, readFile, removeDir, removeFile, writeFile } from './fs';
+import { readRecord, writePage, writeRecord, type ClipRecord } from './records';
+
+/**
+ * Writes every queued clip to the vault, oldest first, and returns their ids.
+ * Stops at the first failure and throws: the failed clip stays queued (and
+ * anything after it), to be tried again on the next kick.
+ */
+export async function flush(root: FileSystemDirectoryHandle, shouldStop: () => boolean = () => false): Promise<string[]> {
+  const written: string[] = [];
+  const outbox = await listOutbox();
+  const queued = new Set(outbox.map((entry) => entry.id));
+  /** Image paths other clips' records own: never taken over, even when the bytes match. */
+  const owned = new Set((await listClips()).filter((clip) => !queued.has(clip.id)).map((clip) => clip.image.path));
+  for (const entry of outbox) {
+    if (shouldStop()) break;
+    const path = await writeQueued(root, entry, owned);
+    owned.add(path);
+    written.push(entry.id);
+    emit('event/clips', { ids: [entry.id] });
+  }
+  return written;
+}
+
+/** Writes one queued clip and returns the path its image went to. */
+async function writeQueued(root: FileSystemDirectoryHandle, entry: OutboxEntry, owned: ReadonlySet<string>): Promise<string> {
+  const { id } = entry;
+  const wanted = validPath(entry.clip.image.path)
+    ? entry.clip.image.path
+    : `${NEW_CLIPS_DIR}/${id}.${EXTENSIONS[entry.image.type] ?? 'png'}`;
+  const { path, existing } = await freePath(root, wanted, entry.image, entry.clip.image.sha256, owned);
+  const file = existing ?? (await writeFile(root, path, entry.image));
+  if (entry.viewport) await writeFile(root, `${clipDir(id)}/${VIEWPORT_FILE}`, entry.viewport);
+
+  // The record goes last, so it never points at files that aren't there. If
+  // the clip changed while we wrote (a note typed meanwhile), write it again.
+  let clip = entry.clip;
+  let final: Clip;
+  for (;;) {
+    final = { ...clip, image: { ...clip.image, path } };
+    await writePage(root, id, final.content);
+    await writeRecord(root, final);
+    const latest = (await getOutbox(id))?.clip;
+    if (!latest || JSON.stringify(latest) === JSON.stringify(clip)) break;
+    clip = latest;
+  }
+  const { sha256: hash, width, height } = final.image;
+  await putFileEntries([{ path, size: file.size, lastModified: file.lastModified, sha256: hash, width, height }]);
+  await completeOutbox(id, final);
+  return path;
+}
+
+/**
+ * `wanted`, or `wanted 2`, `wanted 3`… when taken. A file with the very same
+ * bytes is reused (an earlier write of this clip was cut short), and an empty
+ * one is taken over (what a failed first write leaves behind), unless another
+ * clip owns that path: saving the same image twice gives two files.
+ */
+async function freePath(
+  root: FileSystemDirectoryHandle,
+  wanted: string,
+  image: Blob,
+  hash: string,
+  owned: ReadonlySet<string>,
+): Promise<{ path: string; existing?: File }> {
+  for (let n = 1; ; n++) {
+    const path = n === 1 ? wanted : alternativePath(wanted, n);
+    if (owned.has(path)) continue;
+    let file: File;
+    try {
+      file = await readFile(root, path);
+    } catch (error) {
+      if (isNotFound(error)) return { path };
+      if (error instanceof DOMException && error.name === 'TypeMismatchError') continue; // a folder by that name
+      throw error;
+    }
+    if (file.size === 0) return { path };
+    if (file.size === image.size && (await sha256(file)) === hash) return { path, existing: file };
+  }
+}
+
+function applyPatch(clip: ClipRecord & { content?: string }, patch: ClipPatch, now: number): void {
+  if (patch.note !== undefined) clip.note = patch.note;
+  if (patch.source !== undefined) clip.source = patch.source;
+  if (patch.content !== undefined && 'content' in clip) clip.content = patch.content;
+  clip.updatedAt = now;
+}
+
+/**
+ * Changes a clip: in the outbox when it's still queued, otherwise its record
+ * in the vault (`root`; undefined when the vault can't be written right now).
+ * False when there's no such clip or its record can't be parsed.
+ */
+export async function updateClip(root: FileSystemDirectoryHandle | undefined, id: string, patch: ClipPatch, now = Date.now()): Promise<boolean> {
+  if (await updateOutbox(id, (clip) => applyPatch(clip, patch, now))) {
+    emit('event/clips', { ids: [id] });
+    return true;
+  }
+  if (!root) return false;
+  let parsed;
+  try {
+    parsed = await readRecord(root, id);
+  } catch (error) {
+    if (error instanceof ClipFormatError) return false; // left alone
+    throw error;
+  }
+  if (!parsed) return false;
+
+  applyPatch(parsed.clip, patch, now);
+  if (patch.content !== undefined) await writePage(root, id, patch.content);
+  await writeRecord(root, parsed.clip, parsed.raw);
+
+  // Hidden clips (image missing) stay out of the mirror.
+  const mirrored = await getClip(id);
+  if (mirrored) {
+    await putClips([{ ...parsed.clip, content: patch.content ?? mirrored.content }]);
+  }
+  emit('event/clips', { ids: [id] });
+  return true;
+}
+
+/**
+ * Deletes a clip: drops it from the outbox when queued, otherwise copies its
+ * image and folder to `.ponds/trash/<now>-<id>/` and then removes them. If
+ * copying fails, nothing is removed.
+ */
+export async function removeClip(root: FileSystemDirectoryHandle | undefined, id: string, now = Date.now()): Promise<boolean> {
+  const queued = await getOutbox(id);
+  if (queued) {
+    await discardOutbox(id);
+    if (root) await removePartialWrite(root, queued).catch((error) => console.warn('[ponds] could not tidy a cut-short write', error));
+    emit('event/clips', { ids: [id] });
+    return true;
+  }
+  if (!root) return false;
+
+  const mirrored = await getClip(id);
+  let path = mirrored?.image.path;
+  try {
+    path = (await readRecord(root, id))?.clip.image.path ?? path;
+  } catch (error) {
+    if (!(error instanceof ClipFormatError)) throw error; // an unreadable record still goes to the trash
+  }
+  const hasFolder = await dirAt(root, clipDir(id)).then(() => true, (error) => {
+    if (isNotFound(error)) return false;
+    throw error;
+  });
+  if (!mirrored && !hasFolder) return false;
+
+  const trash = `${TRASH_DIR}/${now}-${id}`;
+  let image: string | undefined;
+  if (path) {
+    try {
+      await copyFile(root, path, `${trash}/${baseName(path)}`);
+      image = path;
+    } catch (error) {
+      if (!isNotFound(error)) throw error; // already gone: nothing to keep
+    }
+  }
+  if (hasFolder) await copyDir(root, clipDir(id), `${trash}/clip`);
+  if (image) await removeFile(root, image);
+  await removeDir(root, clipDir(id));
+  await deleteClips([id]);
+  if (image) await deleteFileEntries([image]);
+  emit('event/clips', { ids: [id] });
+  return true;
+}
+
+/**
+ * A queued clip deleted after a write of it was cut short: remove what that
+ * write left (its folder, and its image if no other clip owns those bytes at
+ * that path), so the next scan doesn't bring it back as a new clip.
+ */
+async function removePartialWrite(root: FileSystemDirectoryHandle, entry: OutboxEntry): Promise<void> {
+  await removeDir(root, clipDir(entry.id));
+  const path = entry.clip.image.path;
+  if (!validPath(path) || (await listClips()).some((clip) => clip.image.path === path)) return;
+  let file: File;
+  try {
+    file = await readFile(root, path);
+  } catch (error) {
+    if (isNotFound(error)) return;
+    throw error;
+  }
+  if (file.size === entry.image.size && (await sha256(file)) === entry.clip.image.sha256) await removeFile(root, path);
+}

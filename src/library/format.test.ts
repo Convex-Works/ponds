@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatShortcut, shortcutKeys, isMacPlatform, itemLabel, relativeTime } from './format';
+import type { Clip } from '../shared/types';
+import { clipLabel, folderOf, formatBytes, formatCount, formatNumber, formatShortcut, kindLabel, shortcutKeys, isMacPlatform, relativeTime, sourceLabel } from './format';
 
 describe('formatShortcut', () => {
   it('spells the manifest default for macOS', () => {
@@ -37,14 +38,46 @@ describe('relativeTime', () => {
   });
 });
 
-describe('itemLabel', () => {
-  const base = { note: '', page: { title: 'A page', domain: 'example.com' } };
-  it('prefers the note, then the title, then what was picked', () => {
-    expect(itemLabel({ ...base, note: ' Nice nav ' })).toBe('Nice nav');
-    expect(itemLabel(base)).toBe('A page');
-    expect(itemLabel({ ...base, page: { title: '', domain: 'x.org' }, context: { label: 'button “Go”' } })).toBe('button “Go”');
-    expect(itemLabel({ ...base, page: { title: '', domain: 'x.org' } })).toBe('x.org');
+const image = { path: 'Clips/2026-11-03 A page.webp', sha256: 'a'.repeat(64), size: 1, width: 1, height: 1 };
+const page: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'> = {
+  kind: 'element',
+  note: '',
+  source: { url: 'https://example.com', title: 'A page', domain: 'example.com' },
+  image,
+};
+const file = (path: string) => ({ kind: 'file' as const, note: '', image: { ...image, path } });
+
+describe('clipLabel', () => {
+  it('prefers the note, then the title, then what was picked, then the file name', () => {
+    expect(clipLabel({ ...page, note: ' Nice nav ' })).toBe('Nice nav');
+    expect(clipLabel(page)).toBe('A page');
+    const untitled = { ...page, source: { url: 'https://x.org', title: '', domain: 'x.org' } };
+    expect(clipLabel({ ...untitled, context: { kind: 'button', label: 'button “Go”', text: '', headings: [] } })).toBe('button “Go”');
+    expect(clipLabel(untitled)).toBe('2026-11-03 A page.webp');
   });
+  it('titles image files by their name, keeping generated names as they are', () => {
+    expect(clipLabel(file('moodboard/concrete_planter.jpg'))).toBe('concrete planter');
+    expect(clipLabel(file('IMG_2034.JPG'))).toBe('IMG_2034.JPG');
+  });
+});
+
+describe('sourceLabel', () => {
+  it('names the site for clips from a page', () => expect(sourceLabel(page)).toBe('example.com'));
+  it('names the folder an image file is in', () => {
+    expect(sourceLabel(file('moodboard/2024/a.jpg'))).toBe('2024');
+    expect(sourceLabel(file('a.jpg'))).toBe('Vault');
+  });
+});
+
+describe('folderOf', () => {
+  it('is the path without the file name', () => {
+    expect(folderOf('moodboard/2024/a.jpg')).toBe('moodboard/2024');
+    expect(folderOf('a.jpg')).toBe('');
+  });
+});
+
+describe('kindLabel', () => {
+  it('names image files', () => expect(kindLabel('file')).toBe('Image file'));
 });
 
 describe('formatBytes', () => {
@@ -58,5 +91,14 @@ describe('isMacPlatform', () => {
   it('reads the platform', () => {
     expect(isMacPlatform({ userAgent: '', platform: 'MacIntel' })).toBe(true);
     expect(isMacPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: '' })).toBe(false);
+  });
+});
+
+describe('formatCount', () => {
+  it('uses the given locale for the number and picks singular or plural', () => {
+    expect(formatCount(1, 'image', 'images', 'en')).toBe('1 image');
+    expect(formatCount(5000, 'image', 'images', 'en')).toBe('5,000 images');
+    expect(formatCount(5000, 'image', 'images', 'de')).toBe('5.000 images');
+    expect(formatNumber(1234567, 'de')).toBe('1.234.567');
   });
 });

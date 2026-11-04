@@ -89,28 +89,36 @@ Pages Ponds can't run on (`chrome://`, Chrome Web Store, built-in PDF viewer)
 show a short "can't capture here" message. Cross-origin iframes are treated as
 one opaque box (rectangle capture still works).
 
-## What gets stored per item
+## Where clips live: the vault
 
-- `id` (UUIDv7), `createdAt`, `updatedAt`, `deletedAt` (soft delete),
-  `schemaVersion`
-- **Full viewport screenshot** (`captureVisibleTab`, WebP) with the overlay
-  hidden
-- **Crop box** in screenshot pixels, with the padding setting applied. The
-  library shows the crop and the user can zoom out to the full viewport.
-- Note (optional)
+The library is a folder the user chooses (the **vault**), like an Obsidian
+vault. Images are ordinary files in it; what Ponds knows about each clip is in
+`.ponds/clips/<id>/clip.json`, an open, documented format. The browser keeps
+only caches it can rebuild. Full format and rules: [vault.md](vault.md).
+
+Per clip, Ponds keeps:
+
+- The **image file**: the crop for picked elements and dragged areas (WebP),
+  the viewport screenshot for whole pages, the untouched original for saved
+  images and for any image file in the folder
+- `id` (UUIDv7), kind, created/updated times, note (optional)
+- For element and region clips, the **full viewport screenshot**
+  (`viewport.webp`, `captureVisibleTab` with the overlay hidden) and the crop
+  and selection boxes in its pixels, so the library can zoom out to it
 - Page: URL, title, favicon, and the metadata Defuddle extracts (author,
-  published, description, site, schema.org)
-- Page content: the main content as Markdown, extracted with
+  published, description, site)
+- Page content (`page.md`): the main content as Markdown, extracted with
   [Defuddle](https://github.com/kepano/defuddle) (MIT) from a clone of the
   document, after the screenshot, so it never slows the selector. Raw HTML is
   not stored.
 - Element context: visible text, alt text, nearest headings, element kind/label
 - **Anchor** (unused in alpha, kept for "reopen and highlight" and markers
   later): CSS selector, text quote, box, scroll position, viewport size, DPR
-- Embedding vector(s) + `embeddingModel` id/version, for re-embedding when the
-  model changes
 
-Storage: IndexedDB in the extension's origin, `unlimitedStorage`.
+Search vectors are not in the folder: they are a cache in IndexedDB, keyed by
+a fingerprint of the model, the image's hash and the text that went in, and
+recomputed whenever any of those change. Captures are saved to an IndexedDB
+outbox first, so saving is instant even while folder access has to be renewed.
 
 ## Embedding
 
@@ -118,7 +126,7 @@ Storage: IndexedDB in the extension's origin, `unlimitedStorage`.
   Transformers.js ≥ 4.3.1, WebGPU.
 - Runs in an offscreen document (or the library page while it's open), never
   in the page being captured.
-- Two vectors per item:
+- Two vectors per clip:
   - **visual**: the crop image alone ("looks like this")
   - **meaning**: the crop image + note + page/element context ("is about
     the same thing"). For long pages only the title, description and
@@ -132,7 +140,13 @@ Storage: IndexedDB in the extension's origin, `unlimitedStorage`.
 
 ## Onboarding
 
-Opens on install. Downloads the model (≥ 700 MB). During development it
+Opens on install. The first, required step is choosing the library folder
+(the vault): a new folder, or one that already holds a Ponds library, which is
+then read back in. Browsers without folder access (the File System Access
+API) aren't supported; they get instructions for their browser and nothing
+else. Capturing without a folder opens onboarding instead.
+
+Onboarding also downloads the model (≥ 700 MB). During development it
 loads from Hugging Face; moving it to this repo's GitHub Releases, pinned to
 a release tag, is a release step. The model URL is one setting in code.
 Downloading it happens while showing a short
@@ -154,28 +168,36 @@ click grants `activeTab`, so still no site permissions):
   Enter saves the note, Esc closes, clicking elsewhere closes and keeps what
   was typed. Left untouched, it leaves after 6 seconds. Keys typed into it
   never reach the page's own shortcuts.
-- Item kind `image`: the original is kept untouched ("Open image" in the
-  detail view) with a 2048px display copy when it is big; page metadata,
-  alt text and figure caption go into search and embedding.
+- Clip kind `image`: the original goes into the folder untouched ("Open
+  image" in the detail view); the browser keeps a 2048px display copy when it
+  is big. Page metadata, alt text and figure caption go into search and
+  embedding.
 
-## Uploading images
+## Adding image files
 
-Drop image files (one or many) anywhere on the library page:
+Any image in the vault folder is a clip (clip kind `file`). There are two ways
+to add one:
 
-- A full-page overlay says how many images will be added; non-image files
-  are counted out.
-- Each image appears in the grid as soon as it is stored (decoded only far
-  enough to know its size), in the order dropped, and is queued for
-  embedding like any clip.
-- The original file is kept untouched ("Open original" in the detail view).
-  Big, heavy (> 3 MB) or unusual-format images also get a WebP display copy
-  no larger than 2048px, which the grid, the detail view and the model use.
+- **Drop image files onto the library page.** A full-page overlay says how
+  many images will be added; non-image files are counted out. Each appears in
+  the grid at once, in the order dropped, and is copied into the folder's
+  `Clips/` subfolder untouched.
+- **Put them in the folder** with Finder or Explorer, in any subfolder. Ponds
+  notices (a folder watcher where Chrome has one, a scan when the library
+  opens and every few minutes) and adds them.
+
+Either way:
+
+- Renaming, moving or editing a file in the folder is picked up; the note
+  stays with it. Deleting it hides the clip.
+- Big, heavy (> 3 MB) or unusual-format images get a WebP display copy no
+  larger than 2048px in the browser, which the grid, the detail view and the
+  model use. "Open original" opens the file itself.
 - Accepted: PNG, JPEG, GIF, WebP, AVIF (and BMP/ICO). Others, such as HEIC,
-  SVG or PDF, are listed in a short note that they weren't added.
-- The title comes from the file name, unless the name was generated by a
-  camera or tool (`IMG_2034`, `Screenshot … at 19.21.56`, hashes): then the
-  model sees only the image. The file name stays searchable either way.
-- Item kind `upload`: no page URL or domain; the grid caption says "Upload".
+  SVG or PDF, are skipped (a dropped one is listed in a short note).
+- The title is the file name, unless the name was generated by a camera or
+  tool (`IMG_2034`, `Screenshot … at 19.21.56`, hashes): then the model sees
+  only the image. The file's name and folders stay searchable either way.
 
 Images dragged straight from another web page arrive as links, not files,
 and aren't supported yet.
@@ -188,6 +210,11 @@ and aren't supported yet.
   (Defuddle Markdown) is used only as search and embedding context, never
   shown as an article. A switch between visual and article views, and a
   classifier guessing whether a clip is visual or textual, come after alpha.
+- While the folder is read or clips are indexed (first open, a reinstall, a
+  big drop), the header quietly shows progress instead of the clip count,
+  with a 1px line along its bottom edge.
+- Deleting a clip moves its image and record to the folder's
+  `.ponds/trash/`, kept for 30 days.
 - Clicking an item opens a detail view (Pinterest-style): the crop large,
   with zoom-out to the full viewport, and quiet metadata (note, page title,
   domain, date, link to the source).
@@ -198,6 +225,8 @@ and aren't supported yet.
 
 ## Settings
 
+- Library folder: which folder, its state (allow access again when Chrome
+  asks), clips waiting to be written, and choosing another folder
 - Crop padding around the selection
 - Shortcut (link to `chrome://extensions/shortcuts`)
 
@@ -212,7 +241,7 @@ and aren't supported yet.
 
 ## Out of scope for alpha
 
-Markers on revisited pages, sync, teams, export, Firefox, telemetry, explicit
+Markers on revisited pages, sync (beyond the user's own sync service syncing the folder), teams, Firefox, telemetry, explicit
 collections, video/audio.
 
 ## Success

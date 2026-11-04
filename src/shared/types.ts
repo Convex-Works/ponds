@@ -1,8 +1,5 @@
-// The data Ponds keeps. Everything lives in IndexedDB in the extension's
-// origin (see db.ts). Fields are designed to survive a later sync backend:
-// stable ids, timestamps, soft deletes and a schema version.
-
-export const SCHEMA_VERSION = 1;
+// The data Ponds keeps. The vault folder is the source of truth
+// (docs/vault.md); IndexedDB holds rebuildable caches (shared/db.ts).
 
 /** A rectangle. Units are given where it is used. */
 export interface Rect {
@@ -16,32 +13,12 @@ export interface Rect {
  * - `element`: picked on the page by pointing and clicking
  * - `region`: a rectangle dragged on the page
  * - `page`: the whole visible page, clipped from the popup
- * - `upload`: an image file dropped onto the library
  * - `image`: an image saved from a page with "Save Image to Ponds", fetched at full size
+ * - `file`: any other image in the vault (dropped onto the library or added in Finder)
  */
-export type ItemKind = 'element' | 'region' | 'page' | 'upload' | 'image';
+export type ClipKind = 'element' | 'region' | 'page' | 'image' | 'file';
 
-/** The original of an `image` item, as fetched from the page. */
-export interface ImageSource {
-  src: string;
-  /** e.g. `image/jpeg`. */
-  type: string;
-  /** Bytes. */
-  size: number;
-}
-
-/** The file an `upload` item came from. */
-export interface UploadSource {
-  fileName: string;
-  /** e.g. `image/jpeg`. */
-  type: string;
-  /** Bytes. */
-  size: number;
-  /** The file's own modification time, epoch ms. */
-  lastModified: number;
-}
-
-/** What we know about the page an item came from. */
+/** What we know about the page a clip came from. */
 export interface PageMeta {
   url: string;
   title: string;
@@ -90,73 +67,102 @@ export interface PageExtract {
   content: string;
 }
 
-export type EmbeddingState = 'pending' | 'done' | 'failed';
+/** The clip's image file in the vault. */
+export interface ClipImage {
+  /** Vault-relative, `/`-separated, e.g. `Clips/2026-11-03 Pricing.webp`. */
+  path: string;
+  /** Lowercase hex SHA-256 of the file's bytes. */
+  sha256: string;
+  /** Bytes. */
+  size: number;
+  width: number;
+  height: number;
+}
 
-export interface Item {
+/**
+ * For `element` and `region` clips: the image file is `crop`, cut from the
+ * full screenshot kept as `.ponds/clips/<id>/viewport.webp`.
+ */
+export interface CaptureGeometry {
+  /** The viewport screenshot's size in image pixels; `dpr` = image pixels per CSS pixel. */
+  viewport: { width: number; height: number; dpr: number };
+  /** The saved area (selection plus crop padding) in viewport image pixels. */
+  crop: Rect;
+  /** The selection itself without padding, in viewport image pixels. */
+  selection: Rect | null;
+}
+
+/**
+ * A clip: one image in the vault and what Ponds knows about it. On disk it is
+ * `.ponds/clips/<id>/clip.json` (+ `page.md`, `viewport.webp`); see
+ * docs/vault.md. In the browser it is mirrored in IndexedDB for listing and search.
+ */
+export interface Clip {
+  /** UUIDv7. */
   id: string;
-  schemaVersion: number;
-  kind: ItemKind;
+  kind: ClipKind;
   /** Epoch ms. */
   createdAt: number;
   updatedAt: number;
-  /** Soft delete. Deleted items are hidden everywhere. */
-  deletedAt: number | null;
-
   /** Optional note typed by the user. */
   note: string;
-  /** For `upload` items: url and domain are empty, title comes from the file name. */
-  page: PageMeta;
-  /** Only for `upload` items. */
-  file?: UploadSource;
-  /** Only for `image` items. */
-  image?: ImageSource;
+  image: ClipImage;
+  /** The page it came from. Absent for `file` clips. */
+  source?: PageMeta;
+  /** `image` clips: the original image's URL (`data:` when it was inline). */
+  imageUrl?: string;
   context?: ElementContext;
-  /** Defuddle Markdown of the page. Search and embedding context only; never shown as an article. */
-  content: string;
   anchor?: Anchor;
-
-  /** Size of the stored viewport screenshot in image pixels. */
-  screenshot: { width: number; height: number; dpr: number };
-  /**
-   * The clipped area in screenshot (image) pixels, with the crop padding
-   * applied and clamped to the image. `null` for `page`, `upload` and `image` items (whole image).
-   */
-  crop: Rect | null;
-  /** The selection itself without padding, in screenshot pixels. `null` for `page` items. */
-  selection: Rect | null;
-
-  embedding: {
-    state: EmbeddingState;
-    /** Model id + revision that produced the stored vectors. */
-    model?: string;
-    error?: string;
-    updatedAt?: number;
-  };
+  /** `element` and `region` clips only. */
+  capture?: CaptureGeometry;
+  /** Defuddle Markdown of the page (`page.md`), '' when none. Search and embedding context only. */
+  content: string;
 }
 
-/** Image blobs for an item, kept apart from the item so listing stays light. */
-export interface ItemImages {
+/** A clip's search index entry: vectors, or why they couldn't be made. Keyed by clip id. */
+export type IndexEntry =
+  | {
+      id: string;
+      /** What the vectors were computed from (model, image hash, text prompt); see embedding/fingerprint.ts. */
+      fingerprint: string;
+      state: 'done';
+      model: string;
+      /** The image alone: "looks like this". L2-normalised. */
+      visual: Float32Array;
+      /** Image + note + page/element context: "is about the same thing". L2-normalised. */
+      meaning: Float32Array;
+    }
+  | { id: string; fingerprint: string; state: 'failed'; error: string };
+
+export type ClipVectors = Extract<IndexEntry, { state: 'done' }>;
+
+/** A clip that isn't in the vault yet: saved instantly, written when the folder can be reached. */
+export interface OutboxEntry {
   id: string;
-  /**
-   * The whole visible viewport at save time, WebP. For `upload` and `image`
-   * items, the original image untouched.
-   */
-  viewport: Blob;
-  /**
-   * The crop area cut from the viewport, WebP. Same as viewport for `page`
-   * items. For `upload` items, a display copy no larger than 2048px.
-   */
-  crop: Blob;
+  clip: Clip;
+  /** The bytes of `clip.image`. */
+  image: Blob;
+  /** `element`/`region` clips: the full screenshot. */
+  viewport?: Blob;
+  queuedAt: number;
 }
 
-/** Embedding vectors for an item. Both are L2-normalised. */
-export interface ItemVectors {
-  id: string;
-  model: string;
-  /** The crop image alone: "looks like this". */
-  visual: Float32Array;
-  /** Crop image + note + page/element context: "is about the same thing". */
-  meaning: Float32Array;
+/** What a scan learned about an image file, so it isn't hashed again while unchanged. */
+export interface FileEntry {
+  path: string;
+  size: number;
+  lastModified: number;
+  sha256: string;
+  width: number;
+  height: number;
+}
+
+/** The chosen vault folder. */
+export interface VaultConfig {
+  handle: FileSystemDirectoryHandle;
+  /** The folder's name, for display. */
+  name: string;
+  connectedAt: number;
 }
 
 export interface Settings {

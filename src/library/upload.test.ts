@@ -1,29 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { countImages, titleFromFileName } from './upload';
+import { countImages, fileClip } from './upload';
 import { fitWithin, imageTypeOf, needsDisplayCopy } from '../shared/image';
-import { fileSummary, itemLabel, sourceLabel } from './format';
-
-describe('titleFromFileName', () => {
-  it.each([
-    ['concrete-planter_moodboard.jpg', 'concrete-planter moodboard'],
-    ['Barbican conservatory.png', 'Barbican conservatory'],
-    ['logo v2.final.webp', 'logo v2.final'],
-  ])('keeps meaningful names: %s', (name, title) => expect(titleFromFileName(name)).toBe(title));
-
-  it.each([
-    'IMG_2034.JPG',
-    'IMG_20261101_184512.jpg',
-    'DSC00012.jpg',
-    'PXL_20261101_101010123.jpg',
-    'Screenshot 2026-11-01 at 19.21.56.png',
-    'Screen Shot 2024-03-02 at 10.11.12 AM.png',
-    '0caeb8c4-5ff6-4fa5-b454-56e56d521aa5.png',
-    '20261101_184512.jpg',
-    'image.png',
-    'download (3).jpg',
-    'WhatsApp Image 2026-10-01 at 12.00.00.jpeg',
-  ])('drops generated names: %s', (name) => expect(titleFromFileName(name)).toBe(''));
-});
+import { fileSummary } from './format';
 
 describe('imageTypeOf', () => {
   it('trusts a known MIME type', () => expect(imageTypeOf({ type: 'image/webp', name: 'x' })).toBe('image/webp'));
@@ -66,9 +44,31 @@ describe('needsDisplayCopy', () => {
   });
 });
 
-describe('upload labels', () => {
-  const upload = { kind: 'upload' as const, note: '', page: { title: '', domain: '' }, file: { fileName: 'IMG_2034.JPG' } };
-  it('falls back to the file name when there is no title', () => expect(itemLabel(upload)).toBe('IMG_2034.JPG'));
-  it('says Upload instead of a domain', () => expect(sourceLabel(upload)).toBe('Upload'));
+describe('fileClip', () => {
+  const hash = { sha256: 'b'.repeat(64), width: 4032, height: 3024 };
+  it('adds the file under Clips with its own name', () => {
+    const clip = fileClip({ name: 'Barbican conservatory.jpeg', size: 3_250_000 }, 'image/jpeg', hash, 1000);
+    expect(clip).toMatchObject({
+      kind: 'file',
+      createdAt: 1000,
+      updatedAt: 1000,
+      note: '',
+      content: '',
+      image: { path: 'Clips/Barbican conservatory.jpg', sha256: hash.sha256, size: 3_250_000, width: 4032, height: 3024 },
+    });
+    expect(clip.source).toBeUndefined();
+  });
+  it('makes unsafe names safe', () => {
+    expect(fileClip({ name: 'a/b:c?.png', size: 1 }, 'image/png', hash, 1).image.path).toBe('Clips/a b c.png');
+  });
+  it('gives each clip its own time-ordered id', () => {
+    const a = fileClip({ name: 'a.png', size: 1 }, 'image/png', hash, 1000);
+    const b = fileClip({ name: 'a.png', size: 1 }, 'image/png', hash, 2000);
+    expect(a.id).not.toBe(b.id);
+    expect(a.id < b.id).toBe(true);
+  });
+});
+
+describe('fileSummary', () => {
   it('summarises the file', () => expect(fileSummary(4032, 3024, 3_250_000, 'JPEG')).toBe('4032 × 3024 · 3.1 MB · JPEG'));
 });

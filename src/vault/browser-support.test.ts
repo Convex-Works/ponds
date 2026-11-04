@@ -4,7 +4,7 @@ import { detectBrowser, folderAccessHelp, folderEnvironment, type BrowserName } 
 const chromeUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36';
 const brand = (...names: string[]) => ({ brands: names.map((name) => ({ brand: name })) });
 
-describe('browser identification for backup help', () => {
+describe('browser identification for folder help', () => {
   it('identifies Brave even when its UA and hints look like Chrome', async () => {
     expect(await detectBrowser({
       userAgent: chromeUA,
@@ -67,7 +67,7 @@ describe('folder setup availability and help', () => {
     const help = folderAccessHelp('Brave', { secure: true, mobile: false });
     expect(help?.settingsUrl).toBe('brave://flags/#file-system-access-api');
     expect(help?.steps?.join(' ')).toContain('Enabled and relaunch Brave');
-    expect(help?.steps?.join(' ')).toContain('choose your backup folder');
+    expect(help?.steps?.join(' ')).toContain('choose your library folder');
   });
 
   it.each(['Chrome', 'Edge'] as const)('suggests updates and administrator help for %s without guessing a flag', (browser) => {
@@ -78,14 +78,15 @@ describe('folder setup availability and help', () => {
   });
 
   it.each(['Firefox', 'Safari'] as const)('explains the unavailable feature in %s without suggesting an invented setting', (browser) => {
-    expect(folderAccessHelp(browser, {})?.message).toContain(`unavailable in ${browser}`);
+    expect(folderAccessHelp(browser, {})?.message).toContain(`${browser} doesn’t let extensions open folders`);
+    expect(folderAccessHelp(browser, {})?.detail).toContain('library in a folder');
     expect(folderAccessHelp(browser, {})?.settingsUrl).toBeUndefined();
   });
 
   it('gives mobile guidance rather than a desktop Brave flag', () => {
     const environment = folderEnvironment({ userAgentData: { mobile: true } }, {});
     const help = folderAccessHelp('Brave', environment);
-    expect(help?.message).toContain('mobile browser');
+    expect(help?.message).toContain('Mobile browsers');
     expect(help?.settingsUrl).toBeUndefined();
   });
 

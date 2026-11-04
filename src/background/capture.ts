@@ -1,13 +1,15 @@
-/** Shortcut, selector injection, screenshots, cropping, page extraction, saving. */
+/** Shortcut, selector injection, screenshots, cropping, page extraction, saving to the outbox. */
 
 import { browser } from 'wxt/browser';
-import { addItem, updateItem } from '@/shared/db';
+import { getVaultConfig, queueClip } from '@/shared/db';
 import { uuidv7 } from '@/shared/ids';
 import { emit, handle, type RequestMessage, type SaveResult } from '@/shared/messages';
+import { openExtensionPage } from '@/shared/open-page';
 import { getSettings } from '@/shared/settings';
-import { displayCopy, needsDisplayCopy } from '@/shared/image';
-import { SCHEMA_VERSION, type Anchor, type ElementContext, type Item, type PageExtract, type PageMeta, type Rect } from '@/shared/types';
-import { kickEmbedding } from './offscreen';
+import { sha256 } from '@/shared/sha256';
+import type { Anchor, Clip, ElementContext, PageExtract, Rect } from '@/shared/types';
+import { kickVault, updateClipFromBackground } from './offscreen';
+import { buildClip, mergeMeta, pageOf, type ClipInput } from './capture/clip';
 import { cropBoxes } from './capture/crop';
 import { canCapture, cantCaptureHere } from './capture/pages';
 import { captureErrorMessage, captureViewport, encodeWebp } from './capture/screenshot';
@@ -18,6 +20,7 @@ const EXTRACT = '/content-scripts/extract.js';
 const IMAGE_SCRIPT = '/content-scripts/image.js';
 const SAVE_IMAGE_MENU = 'save-image';
 const LIBRARY = '/library.html';
+const ONBOARDING = '/onboarding.html';
 
 /** What the selector's `main()` returns (see `src/entrypoints/selector.content.ts`). */
 type SelectorResult = 'started' | 'stopped' | 'unsupported';
@@ -45,12 +48,12 @@ export function setupCapture(): void {
     'capture/save': (message, sender) => saveSelection(message, sender),
     'capture/page': ({ tabId, note }) => savePage(tabId, note),
     'capture/image': (message, sender) => saveImage(message, sender),
-    'item/note': ({ id, note }) => setNote(id, note),
+    'clip/note': ({ id, note }) => setNote(id, note),
     'page/extract': async ({ tabId }) => {
       const tab = await browser.tabs.get(tabId);
       return canCapture(tab.url) ? extract(tabId) : null;
     },
-    'library/open': ({ itemId }) => openLibrary(itemId),
+    'library/open': ({ clipId }) => openLibrary(clipId),
   });
 }
 
@@ -59,9 +62,19 @@ async function activeTab(): Promise<Browser.tabs.Tab | undefined> {
   return tab;
 }
 
+/**
+ * Without a vault a capture has nowhere to go, so the way in is onboarding.
+ * True when there is one (merely `locked` counts: the outbox holds clips until access is renewed).
+ */
+async function vaultOrOnboarding(): Promise<boolean> {
+  if (await getVaultConfig().catch(() => undefined)) return true;
+  await openExtensionPage(ONBOARDING);
+  return false;
+}
+
 /** Injects the selector, which starts selection mode, or ends it if it is already on. */
 async function startSelection(tab: Browser.tabs.Tab): Promise<void> {
-  if (tab.id === undefined) return;
+  if (tab.id === undefined || !(await vaultOrOnboarding())) return;
   if (!canCapture(tab.url)) return cantCaptureHere(tab.id);
   try {
     const [result] = await browser.scripting.executeScript({ target: { tabId: tab.id }, files: [SELECTOR] });
@@ -73,6 +86,22 @@ async function startSelection(tab: Browser.tabs.Tab): Promise<void> {
 }
 
 // ── Saving ──────────────────────────────────────────────────────────────
+
+/** A clip in the outbox, or why there isn't one (said to the user). */
+type Stored = { ok: true; clip: Clip } | { ok: false; error: string };
+
+/** Everything but the image file, which `queue` describes. */
+type Draft = Omit<ClipInput, 'image'>;
+
+/** Hashes the image, puts the clip in the outbox, tells open pages and asks the offscreen document to write it. */
+async function queue(draft: Draft, image: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
+  const { blob, width, height } = image;
+  const clip = buildClip({ ...draft, image: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height } });
+  await queueClip({ id: clip.id, clip, image: blob, ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
+  emit('event/clips', { ids: [clip.id] });
+  void kickVault();
+  return clip;
+}
 
 async function saveSelection(
   message: RequestMessage<'capture/save'>,
@@ -90,12 +119,11 @@ async function saveSelection(
   }
 
   try {
-    const id = uuidv7();
-    const stored = await storeCrop(id, tab, bitmap, message);
+    const stored = await storeCrop(uuidv7(), tab, bitmap, message);
     if (!stored.ok) return stored;
     // The selector is waiting, hidden: answer now, read the page afterwards.
-    void enrich(tab.id, id);
-    return stored;
+    void enrich(tab.id, stored.clip);
+    return { ok: true, id: stored.clip.id };
   } catch (error) {
     console.error('[ponds] saving failed', error);
     return { ok: false, error: "Couldn't save. Try again." };
@@ -113,33 +141,35 @@ interface CropInput {
   anchor?: Anchor;
 }
 
-/** Stores an item cut from a viewport screenshot around `input.rect`. Doesn't close the bitmap. */
-async function storeCrop(id: string, tab: Browser.tabs.Tab, bitmap: ImageBitmap, input: CropInput): Promise<SaveResult> {
+/**
+ * Queues a clip whose image is the crop around `input.rect`, with the whole
+ * screenshot kept as its viewport. Doesn't close the bitmap.
+ */
+async function storeCrop(id: string, tab: Browser.tabs.Tab, bitmap: ImageBitmap, input: CropInput): Promise<Stored> {
   const { cropPadding } = await getSettings();
   const boxes = cropBoxes(input.rect, input.viewport, bitmap, cropPadding);
   if (!boxes) return { ok: false, error: 'The selection is off screen. Scroll it back into view.' };
   const [viewport, crop] = await Promise.all([encodeWebp(bitmap), encodeWebp(bitmap, boxes.crop)]);
-
-  const now = Date.now();
-  const item: Item = {
-    id,
-    schemaVersion: SCHEMA_VERSION,
-    kind: input.kind,
-    createdAt: now,
-    updatedAt: now,
-    deletedAt: null,
-    note: input.note.trim(),
-    page: pageOf(tab),
-    context: input.context,
-    content: '',
-    ...(input.anchor ? { anchor: input.anchor } : {}),
-    screenshot: { width: bitmap.width, height: bitmap.height, dpr: boxes.scale },
-    crop: boxes.crop,
-    selection: boxes.selection,
-    embedding: { state: 'pending' },
-  };
-  await addItem(item, { id, viewport, crop });
-  return { ok: true, id };
+  const clip = await queue(
+    {
+      id,
+      kind: input.kind,
+      createdAt: Date.now(),
+      note: input.note,
+      tabTitle: tab.title,
+      source: pageOf(tab),
+      context: input.context,
+      anchor: input.anchor,
+      capture: {
+        viewport: { width: bitmap.width, height: bitmap.height, dpr: boxes.scale },
+        crop: boxes.crop,
+        selection: boxes.selection,
+      },
+    },
+    { blob: crop, width: boxes.crop.width, height: boxes.crop.height },
+    viewport,
+  );
+  return { ok: true, clip };
 }
 
 // ── Save Image to Ponds ─────────────────────────────────────────────────
@@ -149,7 +179,7 @@ const savingImages = new Map<string, Promise<boolean>>();
 
 /** The menu click grants activeTab: hand the image's URL to the image script in the frame it was clicked in. */
 async function startImageSave(tab: Browser.tabs.Tab, frameId: number, src: string): Promise<void> {
-  if (tab.id === undefined) return;
+  if (tab.id === undefined || !(await vaultOrOnboarding())) return;
   if (!canCapture(tab.url)) return cantCaptureHere(tab.id);
   const target = { tabId: tab.id, frameIds: [frameId] };
   try {
@@ -169,7 +199,7 @@ async function startImageSave(tab: Browser.tabs.Tab, frameId: number, src: strin
 
 /**
  * Fetches the original image and, at the same time, screenshots the tab as a
- * fallback. Answers as soon as one of them is certain to give an item: right
+ * fallback. Answers as soon as one of them is certain to give a clip: right
  * after the screenshot when there is one, so the note panel shows at once.
  */
 async function saveImage(message: RequestMessage<'capture/image'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
@@ -182,11 +212,11 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
   const shot = canCrop ? await captureViewport(tab.windowId).catch(() => null) : null;
 
   const id = uuidv7();
-  const store = async (): Promise<SaveResult> => {
+  const store = async (): Promise<Stored> => {
     try {
       const fetched = await fetching;
-      if (fetched) return await storeFetched(id, tab, fetched, message);
-      if (shot) return await storeCrop(id, tab, shot, { kind: 'element', note: '', rect: message.rect!, viewport: message.viewport, context: message.context, ...(message.anchor ? { anchor: message.anchor } : {}) });
+      if (fetched) return { ok: true, clip: await storeFetched(id, tab, fetched, message) };
+      if (shot) return await storeCrop(id, tab, shot, { kind: 'element', note: '', rect: message.rect!, viewport: message.viewport, context: message.context, anchor: message.anchor });
       return { ok: false, error: "Couldn't get this image. Try selecting it with the shortcut instead." };
     } catch (error) {
       console.error('[ponds] saving the image failed', error);
@@ -195,9 +225,10 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
       shot?.close();
     }
   };
-  const finish = (result: SaveResult) => {
-    if (result.ok) void enrich(tabId, id);
-    return result;
+  const finish = (stored: Stored): SaveResult => {
+    if (!stored.ok) return stored;
+    void enrich(tabId, stored.clip);
+    return { ok: true, id };
   };
 
   if (!shot) return finish(await store());
@@ -210,53 +241,33 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
   return { ok: true, id };
 }
 
-async function storeFetched(id: string, tab: Browser.tabs.Tab, image: FetchedImage, message: RequestMessage<'capture/image'>): Promise<SaveResult> {
-  const display = needsDisplayCopy(image.type, image.blob.size, image.width, image.height)
-    ? await displayCopy(image.blob, image.width, image.height).catch(() => image.blob)
-    : image.blob;
-  const now = Date.now();
-  const item: Item = {
-    id,
-    schemaVersion: SCHEMA_VERSION,
-    kind: 'image',
-    createdAt: now,
-    updatedAt: now,
-    deletedAt: null,
-    note: '',
-    page: pageOf(tab),
-    image: { src: message.src.startsWith('data:') ? 'data:' : message.src, type: image.type, size: image.blob.size },
-    context: message.context,
-    content: '',
-    ...(message.anchor ? { anchor: message.anchor } : {}),
-    screenshot: { width: image.width, height: image.height, dpr: 1 },
-    crop: null,
-    selection: null,
-    embedding: { state: 'pending' },
-  };
-  await addItem(item, { id, viewport: image.blob, crop: display });
-  return { ok: true, id };
+/** Queues the original image's bytes untouched; the offscreen document makes any display copy. */
+function storeFetched(id: string, tab: Browser.tabs.Tab, image: FetchedImage, message: RequestMessage<'capture/image'>): Promise<Clip> {
+  return queue(
+    {
+      id,
+      kind: 'image',
+      createdAt: Date.now(),
+      note: '',
+      tabTitle: tab.title,
+      source: pageOf(tab),
+      imageUrl: message.src.startsWith('data:') ? 'data:' : message.src,
+      context: message.context,
+      anchor: message.anchor,
+    },
+    image,
+  );
 }
 
-/** Sets a note, waiting for the item if it is still being saved. Re-embeds when it changed. */
+/** Sets a note, waiting for the clip if it is still being saved. */
 async function setNote(id: string, note: string): Promise<boolean> {
   if (savingImages.has(id) && !(await savingImages.get(id))) return false;
-  let changed = false;
-  const updated = await updateItem(id, (item) => {
-    const next = note.trim();
-    changed = item.note !== next;
-    item.note = next;
-    if (changed) item.embedding = { ...item.embedding, state: 'pending' };
-  });
-  if (!updated) return false;
-  if (changed) {
-    emit('event/items', { ids: [id] });
-    void kickEmbedding();
-  }
-  return true;
+  return updateClipFromBackground(id, { note: note.trim() });
 }
 
 /** The popup's "Clip page": the viewport, uncropped, with the page's content. */
 async function savePage(tabId: number, note: string): Promise<SaveResult> {
+  if (!(await vaultOrOnboarding())) return { ok: false, error: 'Choose a folder for your library first.' };
   const tab = await browser.tabs.get(tabId);
   if (!canCapture(tab.url) || tab.windowId === undefined) {
     void cantCaptureHere(tabId);
@@ -276,29 +287,20 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
   }
 
   try {
-    const viewport = await encodeWebp(bitmap);
     const now = Date.now();
-    const id = uuidv7(now);
-    const item: Item = {
-      id,
-      schemaVersion: SCHEMA_VERSION,
-      kind: 'page',
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: null,
-      note: note.trim(),
-      page: mergeMeta(pageOf(tab), extracted?.meta),
-      content: extracted?.content ?? '',
-      // `tab.width` is the viewport in CSS pixels; good enough for the ratio.
-      screenshot: { width: bitmap.width, height: bitmap.height, dpr: tab.width ? bitmap.width / tab.width : 1 },
-      crop: null,
-      selection: null,
-      embedding: { state: 'pending' },
-    };
-    await addItem(item, { id, viewport, crop: viewport });
-    emit('event/items', { ids: [id] });
-    void kickEmbedding();
-    return { ok: true, id };
+    const clip = await queue(
+      {
+        id: uuidv7(now),
+        kind: 'page',
+        createdAt: now,
+        note,
+        tabTitle: tab.title,
+        source: mergeMeta(pageOf(tab), extracted?.meta),
+        content: extracted?.content ?? '',
+      },
+      { blob: await encodeWebp(bitmap), width: bitmap.width, height: bitmap.height },
+    );
+    return { ok: true, id: clip.id };
   } catch (error) {
     console.error('[ponds] saving the page failed', error);
     return { ok: false, error: "Couldn't save. Try again." };
@@ -307,21 +309,18 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
   }
 }
 
-/** After a selection is saved: adds the page's metadata and content, then hands it to the model. */
-async function enrich(tabId: number, id: string): Promise<void> {
+/**
+ * After a clip is queued: adds the page's metadata and content. The file
+ * keeps the name it got from the tab title.
+ */
+async function enrich(tabId: number, clip: Clip): Promise<void> {
   try {
     const extracted = await extract(tabId);
-    if (extracted) {
-      await updateItem(id, (item) => {
-        item.page = mergeMeta(item.page, extracted.meta);
-        item.content = extracted.content;
-      });
-    }
+    if (!extracted || !clip.source) return;
+    await updateClipFromBackground(clip.id, { source: mergeMeta(clip.source, extracted.meta), content: extracted.content });
   } catch (error) {
-    console.warn('[ponds] enriching item failed', error);
+    console.warn('[ponds] enriching clip failed', error);
   }
-  emit('event/items', { ids: [id] });
-  void kickEmbedding();
 }
 
 /** Runs Defuddle in the tab. `null` when the page can't be read. */
@@ -335,50 +334,9 @@ async function extract(tabId: number): Promise<PageExtract | null> {
   }
 }
 
-function pageOf(tab: Browser.tabs.Tab): PageMeta {
-  const url = tab.url ?? '';
-  let domain = '';
-  try {
-    domain = new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    // Leave it empty.
-  }
-  const page: PageMeta = { url, title: tab.title || url, domain };
-  if (tab.favIconUrl) page.favicon = tab.favIconUrl;
-  return page;
-}
-
-/**
- * Takes Defuddle's metadata over what the tab said, except the URL and domain.
- * The tab's favicon wins: it is the one the browser actually loaded.
- */
-export function mergeMeta(page: PageMeta, meta: PageMeta | undefined): PageMeta {
-  if (!meta) return page;
-  const merged: PageMeta = { ...page };
-  for (const key of ['title', 'description', 'author', 'published', 'site', 'favicon'] as const) {
-    const value = meta[key]?.trim();
-    if (!value) continue;
-    if (key === 'favicon' && page.favicon) continue;
-    merged[key] = value;
-  }
-  return merged;
-}
-
 // ── Library ─────────────────────────────────────────────────────────────
 
-/** Focuses an open library tab, or opens one. With an item, opens it on that item (`#item=<id>`). */
-async function openLibrary(itemId?: string): Promise<void> {
-  const base = browser.runtime.getURL(LIBRARY);
-  const url = itemId ? `${base}#item=${encodeURIComponent(itemId)}` : base;
-  // getContexts sees our own pages without the `tabs` permission.
-  const contexts = await browser.runtime
-    .getContexts({ contextTypes: ['TAB'] })
-    .catch(() => [] as Browser.runtime.ExtensionContext[]);
-  const open = contexts.find((context) => context.tabId >= 0 && context.documentUrl?.split('#')[0] === base);
-  if (open) {
-    const tab = await browser.tabs.update(open.tabId, itemId ? { active: true, url } : { active: true });
-    if (tab?.windowId !== undefined) await browser.windows.update(tab.windowId, { focused: true });
-    return;
-  }
-  await browser.tabs.create({ url });
+/** Focuses an open library tab, or opens one. With a clip, opens it on that clip. */
+function openLibrary(clipId?: string): Promise<void> {
+  return openExtensionPage(LIBRARY, clipId ? `#item=${encodeURIComponent(clipId)}` : undefined);
 }

@@ -11,7 +11,8 @@
   import { REPO_URL, openShortcutSettings, watchShortcut } from '@/shell/browser';
   import { formatBytes, type FormattedShortcut } from '@/shell/format';
   import { createModel } from '@/shell/model.svelte';
-  import BackupPanel from '@/backup/BackupPanel.svelte';
+  import { createVaultStatus } from '@/vault/status.svelte';
+  import VaultPanel from '@/vault/VaultPanel.svelte';
 
   const PADDING_MAX = 96;
 
@@ -19,6 +20,7 @@
   let shortcut = $state<FormattedShortcut | null | undefined>(undefined);
   let usage = $state<number | null>(null);
 
+  const vault = createVaultStatus();
   const model = createModel();
   const modelState = $derived(model.status?.state);
   const version = browser.runtime.getManifest().version;
@@ -60,8 +62,8 @@
 
   <h1 class="pt-8 pb-10 text-[32px] leading-[1.1] font-semibold tracking-[-0.02em] text-ink">Settings</h1>
 
-  <Section title="Backup folder">
-    <BackupPanel />
+  <Section title="Library folder">
+    <VaultPanel {vault} />
   </Section>
 
   <Section title="Crop padding">
@@ -137,7 +139,9 @@
       <dt>Storage used</dt>
       <dd class="text-ink tabular-nums">{usage === null ? '…' : formatBytes(usage)}</dd>
     </dl>
-    <p class="mt-3 max-w-[52ch] text-[13px] text-faint">Storage covers the model and everything you’ve clipped.</p>
+    <p class="mt-3 max-w-[52ch] text-[13px] text-faint">
+      The browser keeps the model and caches Ponds can rebuild from your library folder.
+    </p>
   </Section>
 
   <Section title="About">
@@ -147,6 +151,8 @@
         >Source on GitHub</a
       >
     </p>
-    <p class="mt-1">Ponds sends no clips to a server. If you choose a synced backup folder, its provider handles syncing. No telemetry.</p>
+    <p class="mt-1">
+      Ponds sends no clips to a server. If your library folder is synced, its provider handles syncing. No telemetry.
+    </p>
   </Section>
 </main>

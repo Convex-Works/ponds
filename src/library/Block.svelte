@@ -1,56 +1,68 @@
 <script lang="ts">
-  import type { Item } from '../shared/types';
-  import { itemHash } from './hash';
-  import { itemLabel, sourceLabel } from './format';
+  import { untrack } from 'svelte';
+  import type { Clip } from '../shared/types';
+  import { clipHash } from './hash';
+  import { clipLabel, sourceLabel } from './format';
   import { acquireImage, releaseImage } from './images';
   import type { Tile } from './layout';
+  import { library } from './library.svelte';
   import { nearViewport } from './visibility';
 
-  let { item, tile }: { item: Item; tile: Tile } = $props();
+  let { clip, tile }: { clip: Clip; tile: Tile } = $props();
 
   let src = $state<string | undefined>();
   let failed = $state(false);
-  const label = $derived(itemLabel(item));
-  const domain = $derived(sourceLabel(item));
+  const label = $derived(clipLabel(clip));
+  const domain = $derived(sourceLabel(clip));
 
-  // Hold the crop's URL only while the block is near the viewport.
-  let held: string | null = null;
+  // Hold the image's URL only while the block is near the viewport. The grid
+  // keys blocks by id and image hash, so the URL's key never changes here.
+  let held = false;
+  let visible = false;
   let token = 0;
 
-  function show(visible: boolean) {
-    const id = item.id;
-    if (visible && held !== id) {
-      hide();
-      held = id;
+  function show(near: boolean) {
+    visible = near;
+    if (near && !held) {
+      held = true;
       const mine = ++token;
-      acquireImage(id, 'crop').then((url) => {
+      acquireImage(clip, 'image').then((url) => {
+        if (!url && mine === token) held = false; // a miss holds nothing
         if (mine !== token) return;
         src = url;
         failed = !url;
       });
-    } else if (!visible) {
+    } else if (!near) {
       hide();
     }
   }
 
   function hide() {
-    if (held === null) return;
-    releaseImage(held, 'crop');
-    held = null;
+    if (!held) return;
+    releaseImage(clip, 'image');
+    held = false;
     token++;
     src = undefined;
   }
+
+  // An image that couldn't be read (folder locked) is tried again once the folder is back.
+  $effect(() => {
+    void library.reconnected;
+    untrack(() => {
+      if (visible && failed) show(true);
+    });
+  });
 
   $effect(() => hide);
 </script>
 
 <a
-  href={itemHash(item.id)}
+  href={clipHash(clip.id)}
   class="block-link group absolute top-0 left-0 block outline-none"
   style:width="{tile.width}px"
   style:transform="translate({tile.x}px, {tile.y}px)"
   aria-label="{label}, {domain}"
-  data-id={item.id}
+  data-id={clip.id}
 >
   <div
     class="relative overflow-hidden rounded-card bg-surface"

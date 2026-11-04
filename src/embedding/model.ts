@@ -32,7 +32,7 @@ import {
 } from '@/shared/model';
 import { configureRuntime } from './runtime';
 import { meaningPrompt, queryPrompt } from './input';
-import type { Item } from '@/shared/types';
+import type { Clip } from '@/shared/types';
 
 interface Loaded {
   model: PreTrainedModel;
@@ -250,18 +250,19 @@ async function detectWebGpu(): Promise<{ shaderF16: boolean } | null> {
 
 // ── embedding ──
 
-export interface ItemEmbedding {
+export interface ClipEmbedding {
+  /** The model setup that made the vectors (see currentModelKey). */
   key: string;
   visual: Float32Array;
   meaning: Float32Array;
 }
 
-/** Both vectors for an item: the crop alone, and the crop with its text. */
-export async function embedItem(item: Item, crop: Blob): Promise<ItemEmbedding> {
+/** Both vectors for a clip: its image alone, and the image with its text. Loads the model if needed. */
+export async function embedItem(clip: Clip, imageBlob: Blob): Promise<ClipEmbedding> {
   const { key } = await ensureLoaded(true);
-  const image = await RawImage.fromBlob(crop);
+  const image = await RawImage.fromBlob(imageBlob);
   const visual = await run(null, image);
-  const meaning = await run(meaningPrompt(item), image);
+  const meaning = await run(meaningPrompt(clip), image);
   return { key, visual, meaning };
 }
 

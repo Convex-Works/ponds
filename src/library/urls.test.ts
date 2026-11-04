@@ -60,16 +60,22 @@ describe('UrlPool', () => {
     expect(pool.size).toBe(0);
   });
 
-  it('resolves undefined when there is no image', async () => {
-    const { pool } = setup();
-    expect(await pool.acquire('missing')).toBeUndefined();
+  it('resolves undefined when there is no image, and tries again next time', async () => {
+    let calls = 0;
+    const pool = new UrlPool({ load: async () => (calls++ ? new Blob(['x']) : undefined), create: () => 'blob:x', revoke: () => {} });
+    expect(await pool.acquire('a')).toBeUndefined();
+    expect(pool.size).toBe(0);
+    expect(await pool.acquire('a')).toBe('blob:x');
   });
 
-  it('drops a key on request', async () => {
+  it('drops keys by prefix on request', async () => {
     const { pool, revoked } = setup();
-    await pool.acquire('a');
-    pool.drop('a');
-    expect(revoked).toEqual(['blob:1']);
-    pool.release('a'); // no-op, no throw
+    await pool.acquire('a:1:image');
+    await pool.acquire('a:viewport');
+    await pool.acquire('b:1:image');
+    pool.drop('a:');
+    expect(revoked).toEqual(['blob:1', 'blob:2']);
+    expect(pool.size).toBe(1);
+    pool.release('a:1:image'); // no-op, no throw
   });
 });

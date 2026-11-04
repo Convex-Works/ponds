@@ -1,103 +1,141 @@
-// Embeds pending items one at a time, in the offscreen document. A single
-// loop: kicks while it runs only make it look again before it stops.
+// Computes search vectors for clips that need them, one at a time, in the
+// offscreen document. A single loop: kicks while it runs only make it look
+// again before it stops.
+//
+// A clip needs indexing when it has no index entry or the entry's
+// fingerprint (embedding/fingerprint.ts) differs from the current one. The
+// model key is part of the fingerprint but only known once the model is
+// loaded, and loading it just to find out costs seconds and GPU memory. So
+// until it is loaded, only clips whose own content changed count as work;
+// embedding the first of them loads the model, and the next pass also picks
+// up clips indexed by another model setup.
 
-import { db, getImages, getItem, pendingItems, putVectors, updateItem } from '@/shared/db';
+import { allIndexEntries, getClip, listClips, putIndexEntry } from '@/shared/db';
 import { emit } from '@/shared/messages';
-import { currentModelKey, embedItem, ModelUnavailable } from './model';
+import type { Clip } from '@/shared/types';
+import { clipImageBlob } from '@/vault/read';
+import { fingerprint, sameContent } from './fingerprint';
+import { currentModelKey, embedItem, ModelUnavailable, type ClipEmbedding } from './model';
+
+export type QueueProgress = { done: number; total: number } | null;
 
 let running = false;
 let again = false;
-let staleChecked = false;
+let progress: QueueProgress = null;
+const listeners = new Set<(progress: QueueProgress) => void>();
 
 /** Starts the loop, or asks the running loop to check again when it's done. */
 export function kickQueue(): void {
-  if (running) {
-    again = true;
-    return;
-  }
+  again = true;
+  if (running) return;
   running = true;
-  void loop().finally(() => {
-    running = false;
-  });
-}
-
-async function loop(): Promise<void> {
-  do {
-    again = false;
-    try {
-      if (!(await drain())) return; // model unavailable: items stay pending until it loads
-      // Needs the loaded model's key; runs on the first loop after it's ready.
-      if (!staleChecked && currentModelKey()) {
-        staleChecked = true;
-        if ((await markStale()) > 0) again = true;
-      }
-    } catch (error) {
-      console.error('[ponds] embedding queue failed', error);
-      return;
-    }
-  } while (again);
-}
-
-/** Embeds every pending item. Returns false if the model can't be used. */
-async function drain(): Promise<boolean> {
-  for (;;) {
-    const items = await pendingItems();
-    if (items.length === 0) return true;
-    for (const item of items) {
-      try {
-        await embedOne(item.id);
-      } catch (error) {
-        if (error instanceof ModelUnavailable) return false;
-        console.warn('[ponds] embedding failed for', item.id, error);
-        const failed = await updateItem(item.id, (it) => {
-          it.embedding = { state: 'failed', error: error instanceof Error ? error.message : String(error) };
-        }, false);
-        if (failed) emit('event/items', { ids: [item.id] });
-      }
-    }
-  }
-}
-
-async function embedOne(id: string): Promise<void> {
-  const item = await getItem(id);
-  if (!item || item.embedding.state !== 'pending') return;
-  const images = await getImages(id);
-  if (!images) throw new Error('The item has no stored image');
-
-  const { key, visual, meaning } = await embedItem(item, images.crop);
-
-  // Deleted while we worked: don't bring its vectors back.
-  const current = await getItem(id);
-  if (!current || current.updatedAt !== item.updatedAt || current.embedding.state !== 'pending') return;
-  await putVectors({ id, model: key, visual, meaning });
-  await updateItem(id, (it) => {
-    it.embedding = { state: 'done', model: key, updatedAt: Date.now() };
-  }, false);
-  emit('event/items', { ids: [id] });
+  void loop();
 }
 
 /**
- * Marks items embedded by another model setup (id, revision or dtype) as
- * pending, so they're re-embedded. Old vectors stay usable until replaced.
- * Reads the vectors store once per offscreen session (~6 KB per item), not
- * the items with their page content.
+ * Called while work is pending: `total` clips, `done` of them indexed (or
+ * failed) for their current fingerprint. `null` when nothing is pending or
+ * the model is unavailable.
  */
-async function markStale(): Promise<number> {
+export function onProgress(listener: (progress: QueueProgress) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function report(next: QueueProgress): void {
+  if (next === null && progress === null) return;
+  progress = next;
+  for (const listener of listeners) listener(next);
+}
+
+async function loop(): Promise<void> {
+  try {
+    while (again) {
+      again = false;
+      // Fresh per kick: a kick may mean the vault became readable again.
+      const skipped = new Set<string>();
+      // After a pass that did something, look again: there may be new clips,
+      // or entries from another model setup now that the model's key is known.
+      while (await pass(skipped));
+    }
+  } catch (error) {
+    if (!(error instanceof ModelUnavailable)) console.error('[ponds] indexing failed', error);
+    // Model unavailable: work stays pending until it loads (offscreen kicks on ready).
+  } finally {
+    // Before reporting, so a kick from a listener starts a new loop.
+    running = false;
+    report(null);
+  }
+}
+
+/**
+ * One pass over the clips needing work, oldest first. Returns whether
+ * another pass is worth it. Throws ModelUnavailable to stop.
+ */
+async function pass(skipped: Set<string>): Promise<boolean> {
+  const [clips, entries] = await Promise.all([listClips(), allIndexEntries()]);
+  const stored = new Map(entries.map((entry) => [entry.id, entry.fingerprint]));
   const key = currentModelKey();
-  if (!key) return 0;
+  const work = clips
+    .filter((clip) => {
+      const existing = stored.get(clip.id);
+      if (existing === undefined) return true;
+      return key ? existing !== fingerprint(key, clip) : !sameContent(existing, clip);
+    })
+    .reverse(); // listClips is newest first
 
-  const stale: string[] = [];
-  const tx = (await db()).transaction('vectors');
-  for (let cursor = await tx.store.openCursor(); cursor; cursor = await cursor.continue()) {
-    if (cursor.value.model !== key) stale.push(cursor.value.id);
-  }
-  await tx.done;
+  const total = clips.length;
+  let done = total - work.length;
+  const todo = work.filter((clip) => !skipped.has(clip.id));
+  if (todo.length === 0) return false;
+  report({ done, total });
 
-  for (const id of stale) {
-    await updateItem(id, (it) => {
-      if (!it.deletedAt && it.embedding.state === 'done') it.embedding = { ...it.embedding, state: 'pending' };
-    }, false);
+  let more = false;
+  for (const clip of todo) {
+    const outcome = await indexOne(clip);
+    if (outcome === 'indexed') done++;
+    if (outcome === 'unreadable') skipped.add(clip.id);
+    else more = true; // indexed, or changed meanwhile and worth another look
+    report({ done, total });
   }
-  if (stale.length) emit('event/items', { ids: stale });
-  return stale.length;
+  return more;
+}
+
+/**
+ * Indexes one clip: `indexed` (vectors or a failure stored), `unreadable`
+ * (its image can't be read right now) or `changed` (edited or deleted while
+ * it was being embedded; nothing stored).
+ */
+async function indexOne(clip: Clip): Promise<'indexed' | 'unreadable' | 'changed'> {
+  let image: Blob | undefined;
+  try {
+    image = await clipImageBlob(clip);
+  } catch (error) {
+    console.warn('[ponds] could not read the image of', clip.id, error);
+  }
+  if (!image) return 'unreadable'; // vault locked or file not available yet; not a failure
+
+  let result: ClipEmbedding | { key: string; error: string };
+  try {
+    result = await embedItem(clip, image);
+  } catch (error) {
+    if (error instanceof ModelUnavailable) throw error;
+    console.warn('[ponds] indexing failed for', clip.id, error);
+    const key = currentModelKey();
+    if (!key) return 'unreadable';
+    result = { key, error: error instanceof Error ? error.message : String(error) };
+  }
+
+  // Deleted or changed while we worked: don't store vectors for what it was.
+  const print = fingerprint(result.key, clip);
+  const current = await getClip(clip.id);
+  if (!current || fingerprint(result.key, current) !== print) return 'changed';
+
+  await putIndexEntry(
+    'error' in result
+      ? { id: clip.id, fingerprint: print, state: 'failed', error: result.error }
+      : { id: clip.id, fingerprint: print, state: 'done', model: result.key, visual: result.visual, meaning: result.meaning },
+  );
+  emit('event/clips', { ids: [clip.id] });
+  return 'indexed';
 }

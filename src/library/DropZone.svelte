@@ -1,7 +1,7 @@
 <script lang="ts">
   // Drop image files anywhere on the library to add them. Listens on the
   // window in the capture phase, so a drop over the search field or an
-  // open item still lands here.
+  // open clip still lands here.
   import { formatCount } from './format';
   import { library } from './library.svelte';
   import { route } from './route.svelte';
@@ -76,7 +76,7 @@
       <div class="text-center">
         {#if images > 0}
           <p class="text-lg text-ink">Drop to add {formatCount(images, 'image', 'images')}</p>
-          <p class="mt-2 text-xs text-muted">They stay on this device and are indexed in the background.</p>
+          <p class="mt-2 text-xs text-muted">They’re copied into your library folder and indexed in the background.</p>
         {:else}
           <p class="text-lg text-ink">Only images can be added</p>
           <p class="mt-2 text-xs text-muted">{SUPPORTED_FORMATS}</p>

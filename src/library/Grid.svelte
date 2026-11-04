@@ -1,13 +1,13 @@
 <script lang="ts">
-  import type { Item } from '../shared/types';
+  import type { Clip } from '../shared/types';
   import Block from './Block.svelte';
   import { aspectOf, gridMetrics, masonry } from './layout';
 
   let {
-    items,
+    clips,
     label,
   }: {
-    items: readonly Item[];
+    clips: readonly Clip[];
     /** Accessible name of the list. */
     label: string;
   } = $props();
@@ -27,13 +27,13 @@
   });
 
   let count = $state(BATCH);
-  const shown = $derived(items.slice(0, count));
+  const shown = $derived(clips.slice(0, count));
 
   const metrics = $derived(gridMetrics(lastWidth));
   const layout = $derived(
     lastWidth > 0
       ? masonry(
-          shown.map((item) => aspectOf(item)),
+          shown.map((clip) => aspectOf(clip)),
           { ...metrics, caption: CAPTION, rowGap: ROW_GAP },
         )
       : { tiles: [], height: 0 },
@@ -43,7 +43,7 @@
   let nearEnd = $state(false);
   let frame = 0;
   $effect(() => {
-    if (!nearEnd || shown.length >= items.length) return;
+    if (!nearEnd || shown.length >= clips.length) return;
     const next = shown.length + BATCH;
     frame = requestAnimationFrame(() => (count = next));
     return () => cancelAnimationFrame(frame);
@@ -60,11 +60,12 @@
 
 <div bind:clientWidth={width} class="w-full">
   <div role="list" aria-label={label} class="relative w-full" style:height="{layout.height}px">
-    {#each shown as item, i (item.id)}
+    <!-- Keyed by the image's hash too, so an edited file loads afresh. -->
+    {#each shown as clip, i (`${clip.id}:${clip.image.sha256}`)}
       {@const tile = layout.tiles[i]}
       {#if tile}
         <div role="listitem" class="contents">
-          <Block {item} {tile} />
+          <Block {clip} {tile} />
         </div>
       {/if}
     {/each}

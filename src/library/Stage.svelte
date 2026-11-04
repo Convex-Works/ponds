@@ -1,59 +1,86 @@
 <script lang="ts">
-  // The crop drawn large. Zooming out grows the crop back into the whole
-  // viewport screenshot it was cut from, in one continuous motion: the
-  // viewport starts transformed and clipped so its crop area sits exactly
-  // where the crop was, then settles to its full size.
+  // The clip's image drawn large. For element and region clips, zooming out
+  // grows the crop back into the whole viewport screenshot it was cut from,
+  // in one continuous motion: the viewport starts transformed and clipped so
+  // its crop area sits exactly where the crop was, then settles to its full size.
   import { tick, untrack } from 'svelte';
-  import type { Item } from '../shared/types';
+  import type { Clip } from '../shared/types';
   import { fitRect, insetFor, rectToPercent, transformOnto, type PercentRect } from './geometry';
-  import { itemLabel } from './format';
+  import { clipLabel } from './format';
   import { acquireImage, releaseImage } from './images';
+  import { library } from './library.svelte';
 
-  let { item, zoomed = $bindable(false) }: { item: Item; zoomed?: boolean } = $props();
+  let { clip, zoomed = $bindable(false) }: { clip: Clip; zoomed?: boolean } = $props();
 
   const MS = 460;
   const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
   /** Don't blow small clips up past twice the size they had on the page. */
   const MAX_SCALE = 2;
 
-  // An item never changes identity inside one Stage (the parent keys it by id).
-  const id = untrack(() => item.id);
-  const hasCrop = untrack(() => !!item.crop);
-  const label = $derived(itemLabel(item));
-  const shot = $derived(item.screenshot);
-  const dpr = $derived(shot.dpr > 0 ? shot.dpr : 1);
-  const cropPct = $derived(item.crop ? rectToPercent(item.crop, shot) : null);
-  const selectionPct = $derived(item.selection ? rectToPercent(item.selection, shot) : null);
+  // A clip's image never changes inside one Stage (the parent keys it by id and hash).
+  const capture = untrack(() => clip.capture);
+  const label = $derived(clipLabel(clip));
+  const dpr = capture && capture.viewport.dpr > 0 ? capture.viewport.dpr : 1;
+  const cropPct = capture ? rectToPercent(capture.crop, capture.viewport) : null;
+  const selectionPct = capture?.selection ? rectToPercent(capture.selection, capture.viewport) : null;
 
   let areaWidth = $state(0);
   let areaHeight = $state(0);
   const area = $derived({ width: areaWidth, height: areaHeight });
-  const shotCss = $derived({ width: shot.width / dpr, height: shot.height / dpr });
-  const cropCss = $derived(item.crop ? { width: item.crop.width / dpr, height: item.crop.height / dpr } : shotCss);
-  const cropBox = $derived(fitRect(cropCss, area, MAX_SCALE));
-  const viewBox = $derived(fitRect(shotCss, area, MAX_SCALE));
+  const imageCss = $derived({ width: clip.image.width / dpr, height: clip.image.height / dpr });
+  const shotCss = capture ? { width: capture.viewport.width / dpr, height: capture.viewport.height / dpr } : null;
+  const imageBox = $derived(fitRect(imageCss, area, MAX_SCALE));
+  const viewBox = $derived(fitRect(shotCss ?? imageCss, area, MAX_SCALE));
 
-  let cropSrc = $state<string | undefined>();
+  let imageSrc = $state<string | undefined>();
   let viewSrc = $state<string | undefined>();
-  let cropMissing = $state(false);
+  let imageMissing = $state(false);
   let viewLoading: Promise<string | undefined> | undefined;
   let decoded = false;
 
-  $effect(() => {
-    let alive = true;
-    acquireImage(id, 'crop').then((url) => {
+  // A miss holds nothing, so only what was found is released.
+  let alive = true;
+  let imageHeld = false;
+  let viewHeld = false;
+
+  function loadImage() {
+    imageHeld = true;
+    acquireImage(clip, 'image').then((url) => {
+      if (!url) imageHeld = false;
       if (!alive) return;
-      cropSrc = url;
-      cropMissing = !url;
+      imageSrc = url;
+      imageMissing = !url;
     });
-    // Fetch the viewport up front so the first zoom has nothing to wait for.
-    // Page clips have no crop: their "crop" image is the viewport itself.
-    if (hasCrop) viewLoading = acquireImage(id, 'viewport').then((url) => (alive ? (viewSrc = url) : undefined));
+  }
+
+  function loadViewport() {
+    viewHeld = true;
+    viewLoading = acquireImage(clip, 'viewport').then((url) => {
+      if (!url) viewHeld = false;
+      return alive ? (viewSrc = url) : undefined;
+    });
+  }
+
+  $effect(() => {
+    untrack(() => {
+      loadImage();
+      // Fetch the viewport up front so the first zoom has nothing to wait for.
+      if (capture) loadViewport();
+    });
     return () => {
       alive = false;
-      releaseImage(id, 'crop');
-      if (hasCrop) releaseImage(id, 'viewport');
+      if (imageHeld) releaseImage(clip, 'image');
+      if (viewHeld) releaseImage(clip, 'viewport');
     };
+  });
+
+  // Images that couldn't be read (folder locked) are tried again once the folder is back.
+  $effect(() => {
+    void library.reconnected;
+    untrack(() => {
+      if (imageMissing && !imageHeld) loadImage();
+      if (capture && !viewSrc && !viewHeld) loadViewport();
+    });
   });
 
   let wrapper = $state<HTMLElement>();
@@ -65,7 +92,7 @@
   }
 
   function cropFrames(p: PercentRect): Keyframe[] {
-    const t = transformOnto(viewBox, p, cropBox);
+    const t = transformOnto(viewBox, p, imageBox);
     return [
       { transform: `translate(${t.x}px, ${t.y}px) scale(${t.sx}, ${t.sy})`, clipPath: insetFor(p) },
       { transform: 'translate(0px, 0px) scale(1, 1)', clipPath: 'inset(0% 0% 0% 0%)' },
@@ -130,15 +157,15 @@
         type="button"
         tabindex="-1"
         class="absolute block overflow-hidden rounded-card bg-surface {cropPct ? 'cursor-zoom-out' : 'cursor-default'}"
-        style={box(cropBox)}
+        style={box(imageBox)}
         disabled={!cropPct}
         aria-label="Zoom out to the whole page"
         onclick={() => setZoom(true)}
       >
-        {#if cropSrc}
-          <img src={cropSrc} alt={label} class="h-full w-full object-contain" draggable="false" />
-        {:else if cropMissing}
-          <span class="grid h-full place-items-center text-xs text-faint">The image for this clip is missing.</span>
+        {#if imageSrc}
+          <img src={imageSrc} alt={label} class="h-full w-full object-contain" draggable="false" />
+        {:else if imageMissing}
+          <span class="grid h-full place-items-center text-xs text-faint">The image file can’t be read right now.</span>
         {/if}
       </button>
     {:else}

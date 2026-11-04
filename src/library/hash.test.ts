@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { itemHash, parseHash } from './hash';
+import { clipHash, parseHash } from './hash';
 
 describe('parseHash', () => {
-  it('reads an item id', () => {
-    expect(parseHash('#item=0190-abc')).toEqual({ itemId: '0190-abc' });
+  it('reads a clip id', () => {
+    expect(parseHash('#item=0190-abc')).toEqual({ clipId: '0190-abc' });
   });
   it('is the grid otherwise', () => {
-    expect(parseHash('')).toEqual({ itemId: null });
-    expect(parseHash('#')).toEqual({ itemId: null });
-    expect(parseHash('#item=')).toEqual({ itemId: null });
-    expect(parseHash('#other=1')).toEqual({ itemId: null });
+    expect(parseHash('')).toEqual({ clipId: null });
+    expect(parseHash('#')).toEqual({ clipId: null });
+    expect(parseHash('#item=')).toEqual({ clipId: null });
+    expect(parseHash('#other=1')).toEqual({ clipId: null });
   });
-  it('round-trips through itemHash', () => {
-    expect(parseHash(itemHash('a b/c'))).toEqual({ itemId: 'a b/c' });
+  it('round-trips through clipHash', () => {
+    expect(parseHash(clipHash('a b/c'))).toEqual({ clipId: 'a b/c' });
   });
 });

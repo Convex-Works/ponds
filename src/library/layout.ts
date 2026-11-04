@@ -1,5 +1,5 @@
 // Masonry maths for the library grid. Pure, so it can be tested and run for
-// thousands of items without touching the DOM.
+// thousands of clips without touching the DOM.
 
 /** Width and height of something in any unit; only the ratio matters here. */
 export interface Size {
@@ -7,10 +7,9 @@ export interface Size {
   height: number;
 }
 
-/** What the grid needs to know about an item to place it. */
+/** What the grid needs to know about a clip to place it. */
 export interface Sizable {
-  crop: Size | null;
-  screenshot: Size;
+  image: Size;
 }
 
 /** Where a block sits in the grid, in CSS pixels relative to the grid. */
@@ -35,9 +34,9 @@ export const MAX_TALL = 2.5;
 /** Shortest image box allowed, as height / width. Wider crops are letterboxed. */
 export const MIN_TALL = 0.2;
 
-/** Width / height of an item's image: the crop, or the whole screenshot for page clips. */
-export function aspectOf(item: Sizable): number {
-  const size = item.crop ?? item.screenshot;
+/** Width / height of a clip's image. */
+export function aspectOf(clip: Sizable): number {
+  const size = clip.image;
   if (!(size.width > 0) || !(size.height > 0)) return 1;
   return size.width / size.height;
 }

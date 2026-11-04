@@ -1,8 +1,8 @@
-// Ranking for search and "similar items". Pure functions over items and
+// Ranking for search and "similar clips". Pure functions over clips and
 // vectors, so the library can run them without the model.
-// Implemented by the embedding work; signatures are the contract.
 
-import type { Item, ItemVectors } from './types';
+import { clipTitle } from './clip';
+import type { Clip, ClipVectors } from './types';
 
 export interface Ranked {
   id: string;
@@ -16,10 +16,10 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   return sum;
 }
 
-// ── similar items ──
+// ── similar clips ──
 
 /**
- * Weights for "similar items". Even split to start: visual finds look-alikes
+ * Weights for "similar clips". Even split to start: visual finds look-alikes
  * (same layout, palette, kind of thing), meaning finds the same topic. The
  * meaning vector already contains the image, so 0.5/0.5 leans a little
  * towards looks overall, which suits a visual-first library.
@@ -27,10 +27,10 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
 export const SIMILAR_WEIGHTS = { visual: 0.5, meaning: 0.5 } as const;
 
 /**
- * Items most like `target`, best first, excluding itself. Mixes visual and
+ * Clips most like `target`, best first, excluding itself. Mixes visual and
  * meaning similarity.
  */
-export function similarTo(target: ItemVectors, all: ItemVectors[], limit = 60): Ranked[] {
+export function similarTo(target: ClipVectors, all: ClipVectors[], limit = 60): Ranked[] {
   const ranked: Ranked[] = [];
   const dims = target.meaning.length;
   for (const other of all) {
@@ -51,7 +51,7 @@ export const FIELD_WEIGHTS = {
   title: 4,
   context: 3, // element label, text, alt, headings
   domain: 2.5,
-  site: 2, // site name, author, URL path
+  site: 2, // site name, author, URL path; for files their path (folder names)
   description: 1.5,
   content: 1,
 } as const;
@@ -75,28 +75,28 @@ export const SEMANTIC_LIMIT = 200;
 const RRF_K = 60;
 
 /**
- * Hybrid search: keyword matching over note, title, domain, element text and
- * page content, merged with meaning-vector similarity when `queryVector` is
- * given. Best first.
+ * Hybrid search: keyword matching over note, title, domain, element text,
+ * file path and page content, merged with meaning-vector similarity when
+ * `queryVector` is given. Only `clips` are returned. Best first.
  */
-export function search(query: string, items: Item[], vectors: ItemVectors[], queryVector?: ArrayLike<number>): Ranked[] {
+export function search(query: string, clips: Clip[], vectors: ClipVectors[], queryVector?: ArrayLike<number>): Ranked[] {
   const tokens = tokenize(query);
   if (tokens.length === 0) return [];
   const phrase = tokens.join(' ');
 
   // Keyword ranking.
   const keyword: Ranked[] = [];
-  for (const item of items) {
-    const score = keywordScore(indexOf(item), tokens, phrase);
-    if (score > 0) keyword.push({ id: item.id, score });
+  for (const clip of clips) {
+    const score = keywordScore(indexOf(clip), tokens, phrase);
+    if (score > 0) keyword.push({ id: clip.id, score });
   }
   keyword.sort(byScore);
 
   if (!queryVector) return keyword;
 
-  // Semantic ranking over the meaning vectors of the given items.
+  // Semantic ranking over the meaning vectors of the given clips.
   const live = new Set<string>();
-  for (const item of items) live.add(item.id);
+  for (const clip of clips) live.add(clip.id);
   const semantic: Ranked[] = [];
   for (const v of vectors) {
     if (!live.has(v.id) || v.meaning.length !== queryVector.length) continue;
@@ -133,67 +133,76 @@ interface FieldIndex {
   tokens: string[];
   text: string;
 }
-type ItemIndex = Record<Field, FieldIndex>;
+type ClipIndex = Record<Field, FieldIndex>;
 
 /**
- * Built once per item version, so typing a query only does lookups. Keyed by
- * id rather than object, so reloading the item list doesn't rebuild it. Every
- * change goes through `updateItem`, which bumps `updatedAt`; note, title and
- * content length are checked too in case an item was changed in place.
+ * Built once per clip version, so typing a query only does lookups. Keyed by
+ * id rather than object, so reloading the clip list doesn't rebuild it. Edits
+ * bump `updatedAt`; the fields the index is built from that can change
+ * without it are checked too: the image path (a rename or move found by a
+ * scan; file titles come from it), the page title and the content length.
  */
 interface CachedIndex {
   updatedAt: number;
   note: string;
-  title: string;
+  path: string;
+  title: string | undefined;
   contentLength: number;
-  index: ItemIndex;
+  index: ClipIndex;
 }
 const indexes = new Map<string, CachedIndex>();
 const MAX_INDEXES = 50_000;
 
-function indexOf(item: Item): ItemIndex {
-  const c = indexes.get(item.id);
+function indexOf(clip: Clip): ClipIndex {
+  const c = indexes.get(clip.id);
   if (
     c &&
-    c.updatedAt === item.updatedAt &&
-    c.note === item.note &&
-    c.title === item.page.title &&
-    c.contentLength === item.content.length
+    c.updatedAt === clip.updatedAt &&
+    c.note === clip.note &&
+    c.path === clip.image.path &&
+    c.title === clip.source?.title &&
+    c.contentLength === clip.content.length
   ) {
     return c.index;
   }
   if (indexes.size >= MAX_INDEXES) indexes.clear();
-  const index = buildIndex(item);
-  indexes.set(item.id, {
-    updatedAt: item.updatedAt,
-    note: item.note,
-    title: item.page.title,
-    contentLength: item.content.length,
+  const index = buildIndex(clip);
+  indexes.set(clip.id, {
+    updatedAt: clip.updatedAt,
+    note: clip.note,
+    path: clip.image.path,
+    title: clip.source?.title,
+    contentLength: clip.content.length,
     index,
   });
   return index;
 }
 
-function buildIndex(item: Item): ItemIndex {
-  const c = item.context;
-  const page = item.page;
-  let path = '';
-  try {
-    const url = new URL(page.url);
-    path = `${url.pathname} ${url.search}`;
-  } catch {
-    // not a URL
+function buildIndex(clip: Clip): ClipIndex {
+  const c = clip.context;
+  const source = clip.source;
+  let urlPath = '';
+  if (source) {
+    try {
+      const url = new URL(source.url);
+      urlPath = `${url.pathname} ${url.search}`;
+    } catch {
+      // not a URL
+    }
   }
+  // A file's folders are how its owner sorted it ("moodboard/brutalist"); the
+  // full name also covers names too generic to make a title (IMG_2034).
+  const filePath = clip.kind === 'file' ? clip.image.path : '';
   const raw: Record<Field, string> = {
-    note: item.note,
-    title: page.title,
+    note: clip.note,
+    title: clipTitle(clip),
     context: c ? [c.label, c.text, c.alt ?? '', ...c.headings].join(' ') : '',
-    domain: page.domain,
-    site: [page.site ?? '', page.author ?? '', path, item.file?.fileName ?? ''].join(' '),
-    description: page.description ?? '',
-    content: item.content.slice(0, KEYWORD_CONTENT_CHARS),
+    domain: source?.domain ?? '',
+    site: [source?.site ?? '', source?.author ?? '', urlPath, filePath].join(' '),
+    description: source?.description ?? '',
+    content: clip.content.slice(0, KEYWORD_CONTENT_CHARS),
   };
-  const index = {} as ItemIndex;
+  const index = {} as ClipIndex;
   for (const field of FIELDS) {
     const words = split(fold(raw[field]));
     index[field] = { tokens: [...new Set(words)].sort(), text: words.join(' ') };
@@ -207,7 +216,7 @@ function buildIndex(item: Item): ItemIndex {
  * prefix (search as you type), at a discount. Partial matches are scaled by
  * coverage squared, and multi-word queries need at least half the words.
  */
-function keywordScore(index: ItemIndex, tokens: string[], phrase: string): number {
+function keywordScore(index: ClipIndex, tokens: string[], phrase: string): number {
   let sum = 0;
   let matched = 0;
   const last = tokens.length - 1;

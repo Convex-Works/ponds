@@ -401,13 +401,13 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   /** Leaves selection mode, showing "Saved to Ponds" for a moment. */
-  function saved(itemId: string) {
+  function saved(clipId: string) {
     mode = 'done';
     controller.abort();
     pageSheet?.();
     pageSheet = undefined;
     for (const el of [hl, tag, box, size, composer]) el.hidden = true;
-    setBar('done', itemId);
+    setBar('done', clipId);
     bar.classList.add('toast');
     toastTimer = window.setTimeout(() => destroy(), TOAST_MS);
     bar.addEventListener('pointerenter', () => clearTimeout(toastTimer));
@@ -519,7 +519,7 @@ export function startSelector(onGone: () => void): Selector {
     schedule();
   }
 
-  function setBar(state: 'selecting' | 'done', itemId?: string) {
+  function setBar(state: 'selecting' | 'done', clipId?: string) {
     bar.replaceChildren();
     if (state === 'selecting') {
       bar.append(text('b', 'Click'), text('span', 'to clip'), text('b', 'Drag'), text('span', 'for an area'),
@@ -529,7 +529,7 @@ export function startSelector(onGone: () => void): Selector {
       open.type = 'button';
       open.textContent = 'Open library';
       open.addEventListener('click', () => {
-        void request('library/open', { to: 'background', itemId }).catch(() => {});
+        void request('library/open', { to: 'background', clipId }).catch(() => {});
         destroy();
       });
       bar.append(text('b', 'Saved to Ponds'), open);

@@ -32,8 +32,8 @@ const PANEL_CSS = `
 `;
 
 export interface NotePanel {
-  /** Shows the saved state for `itemId`, or an error. */
-  saved(itemId: string): void;
+  /** Shows the saved state for `clipId`, or an error. */
+  saved(clipId: string): void;
   failed(message: string): void;
   destroy(): void;
 }
@@ -80,7 +80,7 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
     // The z-index has to do.
   }
 
-  let itemId: string | undefined;
+  let clipId: string | undefined;
   let gone = false;
   let engaged = false;
   let sending = false;
@@ -128,7 +128,7 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
     clearTimeout(idleTimer);
   });
   open.addEventListener('click', () => {
-    void request('library/open', { to: 'background', ...(itemId ? { itemId } : {}) }).catch(() => {});
+    void request('library/open', { to: 'background', ...(clipId ? { clipId } : {}) }).catch(() => {});
     void finish();
   });
   close.addEventListener('click', () => void finish());
@@ -151,12 +151,12 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
   async function finish() {
     if (gone || sending) return;
     const text = note.value.trim();
-    if (!text || !itemId) return destroy();
+    if (!text || !clipId) return destroy();
     sending = true;
     what.textContent = 'Saving note…';
     let ok = false;
     try {
-      ok = await request('item/note', { to: 'background', id: itemId, note: text });
+      ok = await request('clip/note', { to: 'background', id: clipId, note: text });
     } catch {
       ok = false;
     }
@@ -216,7 +216,7 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
   return {
     saved(id) {
       if (gone) return;
-      itemId = id;
+      clipId = id;
       flashImage();
       what.textContent = location.hostname.replace(/^www\./, '') || 'Saved';
       show();

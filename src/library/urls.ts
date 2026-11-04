@@ -34,14 +34,25 @@ export class UrlPool {
     };
   }
 
-  /** Resolves with a URL for `key` (undefined when there is no image). Pair with `release`. */
+  /**
+   * Resolves with a URL for `key`; pair it with `release`. Resolves undefined
+   * when there is no image: that holds nothing, so don't release it.
+   */
   acquire(key: string): Promise<string | undefined> {
     let entry = this.#entries.get(key);
     if (!entry) {
       const fresh: Entry = { refs: 0, url: undefined, dead: false, promise: Promise.resolve(undefined) };
+      // A miss isn't kept, so the next acquire tries again (the folder may be readable by then).
+      const miss = () => {
+        if (this.#entries.get(key) === fresh) {
+          this.#entries.delete(key);
+          this.#idle.delete(key);
+        }
+        return undefined;
+      };
       fresh.promise = this.#hooks.load(key).then(
         (blob) => {
-          if (!blob) return undefined;
+          if (!blob) return miss();
           const url = this.#hooks.create(blob);
           if (fresh.dead) {
             this.#hooks.revoke(url);
@@ -50,7 +61,7 @@ export class UrlPool {
           fresh.url = url;
           return url;
         },
-        () => undefined,
+        miss,
       );
       entry = fresh;
       this.#entries.set(key, entry);
@@ -70,11 +81,9 @@ export class UrlPool {
     this.#trim();
   }
 
-  /** Forgets a key now (e.g. the item was deleted). Holders keep their string but it stops working. */
-  drop(key: string): void {
-    const entry = this.#entries.get(key);
-    if (!entry) return;
-    this.#kill(key, entry);
+  /** Forgets every key starting with `prefix` now (e.g. the clip was deleted). Holders keep their string but it stops working. */
+  drop(prefix: string): void {
+    for (const [key, entry] of [...this.#entries]) if (key.startsWith(prefix)) this.#kill(key, entry);
   }
 
   /** Number of live URLs, held or idle. */

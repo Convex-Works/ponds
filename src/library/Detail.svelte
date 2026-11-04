@@ -1,11 +1,14 @@
 <script lang="ts">
   import { HOME_HASH } from './hash';
-  import { getImages, getItem } from '../shared/db';
+  import { baseName } from '../shared/clip';
+  import { getClip } from '../shared/db';
   import { faviconUrl } from '../shared/favicon';
-  import type { Item } from '../shared/types';
-  import { exactTime, fileSummary, formatPublished, itemLabel, kindLabel, relativeTime } from './format';
-  import { formatName } from './upload';
+  import { formatName, imageTypeOf } from '../shared/image';
+  import type { Clip } from '../shared/types';
+  import { TRASH_DAYS } from '../vault/format';
+  import { clipLabel, exactTime, fileSummary, folderOf, formatPublished, kindLabel, relativeTime } from './format';
   import Grid from './Grid.svelte';
+  import { originalFile } from './images';
   import { isPlain, isTyping } from './keys';
   import { library } from './library.svelte';
   import NoteField from './NoteField.svelte';
@@ -15,19 +18,19 @@
   let { id }: { id: string } = $props();
 
   // Before the whole library has loaded (opened straight from a link), read
-  // just this item so it shows at once.
-  let early = $state<{ id: string; item: Item | undefined } | null>(null);
+  // just this clip so it shows at once.
+  let early = $state<{ id: string; clip: Clip | undefined } | null>(null);
   $effect(() => {
     if (library.loaded) return;
     const wanted = id;
-    getItem(wanted).then(
-      (item) => {
-        if (wanted === id) early = { id: wanted, item };
+    getClip(wanted).then(
+      (clip) => {
+        if (wanted === id) early = { id: wanted, clip };
       },
       () => {},
     );
   });
-  const item = $derived(library.loaded ? library.byId.get(id) : early?.id === id ? early.item : undefined);
+  const clip = $derived(library.loaded ? library.byId.get(id) : early?.id === id ? early.clip : undefined);
   const known = $derived(library.loaded || early?.id === id);
 
   let zoomed = $state(false);
@@ -35,14 +38,16 @@
   let confirming = $state(false);
   let deleting = $state(false);
   let deleteFailed = $state(false);
+  let openFailed = $state(false);
   let now = $state(Date.now());
 
-  // Reset per item.
+  // Reset per clip.
   $effect.pre(() => {
     void id;
     zoomed = false;
     confirming = false;
     deleteFailed = false;
+    openFailed = false;
     now = Date.now();
   });
 
@@ -51,20 +56,24 @@
     return () => clearInterval(timer);
   });
 
-  const upload = $derived(item?.kind === 'upload' ? item.file : undefined);
-  /** The untouched original of an uploaded or saved image (kept as the item's viewport image). */
-  const original = $derived(item?.file ?? item?.image);
+  const isFile = $derived(clip?.kind === 'file');
+  const folder = $derived(clip ? folderOf(clip.image.path) : '');
+  const source = $derived(clip?.source);
 
-  /** Opens the untouched original of an uploaded image in a new tab. */
-  async function openOriginal(id: string) {
-    const images = await getImages(id);
-    if (!images) return;
-    const url = URL.createObjectURL(images.viewport);
+  /** Opens the clip's image file, untouched, in a new tab. */
+  async function openOriginal(clip: Clip) {
+    openFailed = false;
+    const blob = await originalFile(clip);
+    if (!blob) {
+      openFailed = true;
+      return;
+    }
+    const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener');
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
-  const similar = $derived(library.loaded && item ? library.similar(item.id) : null);
+  const similar = $derived(library.loaded && clip ? library.similar(clip.id) : null);
   const modelOff = $derived(library.model?.state === 'unsupported');
 
   function onWindowKeydown(event: KeyboardEvent) {
@@ -73,18 +82,18 @@
       event.preventDefault();
       if (confirming) confirming = false;
       else route.close();
-    } else if ((event.key === 'z' || event.key === 'Z') && item?.crop) {
+    } else if ((event.key === 'z' || event.key === 'Z') && clip?.capture) {
       event.preventDefault();
       void stage?.toggle();
     }
   }
 
   async function confirmDelete() {
-    if (!item || deleting) return;
+    if (!clip || deleting) return;
     deleting = true;
     deleteFailed = false;
     try {
-      await library.remove(item.id);
+      await library.remove(clip.id);
       route.close();
     } catch (error) {
       console.error('[ponds] delete failed', error);
@@ -98,30 +107,32 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 {#if !known}
-  <!-- Reading the item; nothing to show for these few milliseconds. -->
-{:else if !item}
+  <!-- Reading the clip; nothing to show for these few milliseconds. -->
+{:else if !clip}
   <div class="px-4 py-24 sm:px-8">
     <p class="text-base text-ink">This clip isn’t in your library.</p>
-    <p class="mt-1 text-sm text-muted">It may have been deleted.</p>
+    <p class="mt-1 text-sm text-muted">It may have been deleted, or its image file moved out of the folder.</p>
     <a href={HOME_HASH} class="mt-6 inline-block text-sm text-ink underline underline-offset-4">Back to the library</a>
   </div>
 {:else}
-  <article class="px-4 pt-6 sm:px-8" aria-label={itemLabel(item)}>
+  <article class="px-4 pt-6 sm:px-8" aria-label={clipLabel(clip)}>
     <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-label="Clip">
-        {#key item.id}
-          <Stage {item} bind:zoomed bind:this={stage} />
+        {#key `${clip.id}:${clip.image.sha256}`}
+          <Stage {clip} bind:zoomed bind:this={stage} />
         {/key}
         <div class="mt-3 flex h-6 items-center text-xs text-muted">
-          {#if item.crop}
+          {#if clip.capture}
             <button type="button" class="ctl" onclick={() => stage?.toggle()} aria-pressed={zoomed}>
               {zoomed ? 'Zoom in' : 'Zoom out'}
               <kbd class="key">Z</kbd>
             </button>
-          {:else if original}
-            <span class="text-faint">{fileSummary(item.screenshot.width, item.screenshot.height, original.size, formatName(original.type))}</span>
-          {:else}
+          {:else if clip.kind === 'page'}
             <span class="text-faint">The whole visible page</span>
+          {:else}
+            <span class="text-faint"
+              >{fileSummary(clip.image.width, clip.image.height, clip.image.size, formatName(imageTypeOf({ type: '', name: clip.image.path }) ?? ''))}</span
+            >
           {/if}
         </div>
       </section>
@@ -133,22 +144,25 @@
           </button>
         </div>
 
-        <NoteField note={item.note} onsave={(note) => library.saveNote(item.id, note)} />
+        <NoteField note={clip.note} onsave={(note) => library.saveNote(clip.id, note)} />
 
-        {#if upload}
-          <p class="text-sm leading-snug break-all text-ink">{upload.fileName}</p>
+        {#if isFile || !source}
+          <div class="flex flex-col gap-2">
+            <p class="text-sm leading-snug break-all text-ink">{baseName(clip.image.path)}</p>
+            <span class="truncate text-xs text-muted" title={clip.image.path}>{folder || library.vault?.name || 'Library folder'}</span>
+          </div>
         {:else}
           <div class="flex flex-col gap-2">
             <a
-              href={item.page.url}
+              href={source.url}
               target="_blank"
               rel="noopener noreferrer"
-              class="text-sm leading-snug text-ink underline-offset-4 hover:underline">{item.page.title || item.page.url}</a
+              class="text-sm leading-snug text-ink underline-offset-4 hover:underline">{source.title || source.url}</a
             >
             <span class="flex min-w-0 items-center gap-2 text-xs text-muted">
-              {#if item.page.url}
+              {#if source.url}
                 <img
-                  src={faviconUrl(item.page.url)}
+                  src={faviconUrl(source.url)}
                   alt=""
                   width="14"
                   height="14"
@@ -157,60 +171,69 @@
                   onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
                 />
               {/if}
-              <span class="truncate">{item.page.domain}</span>
+              <span class="truncate">{source.domain}</span>
             </span>
           </div>
         {/if}
 
         <dl class="meta border-t border-rule text-xs">
           <div>
-            <dt>{upload ? 'Added' : 'Clipped'}</dt>
-            <dd><time datetime={new Date(item.createdAt).toISOString()} title={exactTime(item.createdAt)}>{relativeTime(item.createdAt, now)}</time></dd>
+            <dt>{isFile ? 'Added' : 'Clipped'}</dt>
+            <dd><time datetime={new Date(clip.createdAt).toISOString()} title={exactTime(clip.createdAt)}>{relativeTime(clip.createdAt, now)}</time></dd>
           </div>
           <div>
             <dt>Kind</dt>
-            <dd>{kindLabel(item.kind)}</dd>
+            <dd>{kindLabel(clip.kind)}</dd>
           </div>
-          {#if item.page.site && item.page.site !== item.page.domain && item.page.site !== item.page.author}
+          {#if source?.site && source.site !== source.domain && source.site !== source.author}
             <div>
               <dt>Site</dt>
-              <dd>{item.page.site}</dd>
+              <dd>{source.site}</dd>
             </div>
           {/if}
-          {#if item.page.author}
+          {#if source?.author}
             <div>
               <dt>Author</dt>
-              <dd>{item.page.author}</dd>
+              <dd>{source.author}</dd>
             </div>
           {/if}
-          {#if item.page.published}
+          {#if source?.published}
             <div>
               <dt>Published</dt>
-              <dd>{formatPublished(item.page.published)}</dd>
+              <dd>{formatPublished(source.published)}</dd>
+            </div>
+          {/if}
+          {#if !isFile}
+            <div>
+              <dt>File</dt>
+              <dd title={clip.image.path}>{clip.image.path}</dd>
             </div>
           {/if}
         </dl>
 
         <div class="flex flex-wrap items-center gap-2">
           {#if confirming}
-            <p class="w-full text-xs text-ink" role="alert">Delete this clip? This can’t be undone.</p>
+            <p class="w-full text-xs text-ink" role="alert">
+              Move this clip to the trash? Its image file goes to the trash in your library folder for {TRASH_DAYS} days.
+            </p>
             <button type="button" class="btn btn-danger" onclick={confirmDelete} disabled={deleting}>
-              {deleting ? 'Deleting…' : 'Delete'}
+              {deleting ? 'Moving…' : 'Move to trash'}
             </button>
             <button type="button" class="btn" onclick={() => (confirming = false)} disabled={deleting}>Cancel</button>
           {:else}
-            {#if upload}
-              <button type="button" class="btn btn-primary" onclick={() => openOriginal(item.id)}>Open original</button>
+            {#if isFile || !source}
+              <button type="button" class="btn btn-primary" onclick={() => openOriginal(clip)}>Open original</button>
             {:else}
-              <a href={item.page.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
-              {#if original}
-                <button type="button" class="btn" onclick={() => openOriginal(item.id)}>Open image</button>
-              {/if}
+              <a href={source.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
+              <button type="button" class="btn" onclick={() => openOriginal(clip)}>Open image</button>
             {/if}
             <button type="button" class="btn" onclick={() => (confirming = true)}>Delete</button>
           {/if}
           {#if deleteFailed}
             <p class="w-full text-xs text-danger" role="alert">The clip wasn’t deleted. Try again.</p>
+          {/if}
+          {#if openFailed}
+            <p class="w-full text-xs text-muted" role="alert">The image file can’t be read right now.</p>
           {/if}
         </div>
       </aside>
@@ -219,18 +242,18 @@
     <section class="mt-16 border-t border-rule pt-5 pb-16" aria-labelledby="similar-heading">
       <h2 id="similar-heading" class="mb-5 text-sm text-ink">Similar</h2>
       {#if modelOff}
-        <p class="text-sm text-muted">Similar items need WebGPU, which this browser doesn’t have.</p>
+        <p class="text-sm text-muted">Similar clips need WebGPU, which this browser doesn’t have.</p>
       {:else if similar === null}
-        {#if item.embedding.state === 'failed'}
+        {#if library.failed.has(clip.id)}
           <p class="text-sm text-muted">This clip couldn’t be indexed, so there’s nothing to compare it with.</p>
         {:else}
-          <p class="text-sm text-muted" role="status">Finding similar items…</p>
+          <p class="text-sm text-muted" role="status">Finding similar clips…</p>
         {/if}
       {:else if similar.length === 0}
         <p class="text-sm text-muted">Nothing similar yet. It fills in as you clip more.</p>
       {:else}
-        {#key item.id}
-          <Grid items={similar} label="Similar clips" />
+        {#key clip.id}
+          <Grid clips={similar} label="Similar clips" />
         {/key}
       {/if}
     </section>

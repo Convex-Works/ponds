@@ -1,16 +1,16 @@
-// The library's URL hash: `#item=<id>` opens an item, anything else is the grid. Pure.
+// The library's URL hash: `#item=<id>` opens a clip, anything else is the grid. Pure.
 
 export interface Route {
-  itemId: string | null;
+  clipId: string | null;
 }
 
 export function parseHash(hash: string): Route {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const id = params.get('item')?.trim();
-  return { itemId: id ? id : null };
+  return { clipId: id ? id : null };
 }
 
-export function itemHash(id: string): string {
+export function clipHash(id: string): string {
   return `#item=${encodeURIComponent(id)}`;
 }
 

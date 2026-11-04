@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import type { Clip } from '../shared/types';
+import { alternativePath, ClipFormatError, icloudOriginal, newClipPath, parseClip, safeFileName, serializeClip, validPath } from './format';
+
+const clip: Clip = {
+  id: '0193f2a0-0000-7000-8000-000000000000',
+  kind: 'element',
+  createdAt: Date.parse('2026-11-03T10:00:00.000Z'),
+  updatedAt: Date.parse('2026-11-03T10:05:00.000Z'),
+  note: 'Nice toggle',
+  image: { path: 'Clips/a.webp', sha256: 'a'.repeat(64), size: 10, width: 4, height: 3 },
+  source: { url: 'https://linear.app/pricing', title: 'Pricing', domain: 'linear.app' },
+  capture: { viewport: { width: 8, height: 6, dpr: 2 }, crop: { x: 1, y: 1, width: 4, height: 3 }, selection: null },
+  content: 'page text',
+};
+
+describe('clip.json', () => {
+  it('round-trips a clip, without its page text', () => {
+    const text = serializeClip(clip);
+    expect(JSON.parse(text).content).toBeUndefined();
+    const { content: _, ...record } = clip;
+    expect(parseClip(text).clip).toEqual(record);
+  });
+
+  it('keeps fields it does not know', () => {
+    const raw = { ...JSON.parse(serializeClip(clip)), tags: ['blue'], 'x-other-app': { rating: 4 } };
+    const { clip: parsed, raw: kept } = parseClip(JSON.stringify(raw));
+    const again = JSON.parse(serializeClip({ ...parsed, note: 'Changed' }, kept));
+    expect(again).toMatchObject({ note: 'Changed', tags: ['blue'], 'x-other-app': { rating: 4 } });
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['another format', JSON.stringify({ format: 'other', version: 1 })],
+    ['a newer version', serializeClip(clip).replace('"version": 1', '"version": 2')],
+    ['a path leaving the vault', serializeClip({ ...clip, image: { ...clip.image, path: '../x.webp' } })],
+    ['a bad hash', serializeClip({ ...clip, image: { ...clip.image, sha256: 'xyz' } })],
+  ])('rejects %s', (_, text) => expect(() => parseClip(text)).toThrow(ClipFormatError));
+});
+
+describe('names', () => {
+  it('validates vault paths', () => {
+    expect(validPath('Clips/a.webp')).toBe(true);
+    for (const bad of ['', '/a', 'a//b', './a', 'a/../b', 'a\\b']) expect(validPath(bad)).toBe(false);
+  });
+
+  it('makes safe file names', () => {
+    expect(safeFileName('Pricing / Linear: plans?')).toBe('Pricing Linear plans');
+    expect(safeFileName('.hidden...')).toBe('hidden');
+    expect(safeFileName('CON')).toBe('CON clip');
+  });
+
+  it('never cuts an emoji in half', () => {
+    const name = safeFileName(`${'a'.repeat(79)}😀 tail`);
+    expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(name.endsWith('😀') || name === 'a'.repeat(79)).toBe(true);
+  });
+
+  it('dates new clip paths and suffixes taken ones', () => {
+    const at = new Date(2026, 10, 3, 12).getTime();
+    expect(newClipPath('Pricing – Linear', at, 'webp')).toBe('Clips/2026-11-03 Pricing – Linear.webp');
+    expect(newClipPath('', at, 'png')).toBe('Clips/2026-11-03 Clip.png');
+    expect(alternativePath('Clips/a.webp', 2)).toBe('Clips/a 2.webp');
+  });
+
+  it('recognises iCloud placeholders', () => {
+    expect(icloudOriginal('.Photo.jpg.icloud')).toBe('Photo.jpg');
+    expect(icloudOriginal('Photo.jpg')).toBeUndefined();
+  });
+});

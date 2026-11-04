@@ -3,21 +3,38 @@
 // going through `request()`.
 
 import { browser } from 'wxt/browser';
-import { pendingItems } from '@/shared/db';
-import { handle } from '@/shared/messages';
+import { getVaultConfig } from '@/shared/db';
+import { handle, type ClipPatch } from '@/shared/messages';
 
 const OFFSCREEN_PATH = '/offscreen.html';
+/** Picks up changes the folder watcher missed (or where there is none), and retries the outbox. */
+const SYNC_ALARM = 'ponds-vault-sync';
+const SYNC_MINUTES = 5;
 
 let creating: Promise<void> | undefined;
 
-/** Creates the offscreen document on demand and answers `offscreen/ensure`. */
+/** Creates the offscreen document on demand, answers `offscreen/ensure` and keeps the vault in sync. */
 export function setupOffscreen(): void {
   handle('background', { 'offscreen/ensure': () => ensureOffscreen() });
 
-  // Each time the worker starts: pick up items saved while nothing was embedding.
-  void pendingItems()
-    .then((items) => (items.length > 0 ? kickEmbedding() : undefined))
-    .catch((error: unknown) => console.warn('[ponds] pending check failed', error));
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === SYNC_ALARM) void kickIfConfigured();
+  });
+  void (async () => {
+    if (!(await browser.alarms.get(SYNC_ALARM))) await browser.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_MINUTES });
+  })().catch((error: unknown) => console.warn('[ponds] could not schedule vault sync', error));
+
+  // Each time the worker starts: write what was queued while nothing could, and rescan.
+  void kickIfConfigured();
+}
+
+/** No vault yet (onboarding): nothing to sync, so don't start the offscreen document for it. */
+async function kickIfConfigured(): Promise<void> {
+  try {
+    if (await getVaultConfig()) await kickVault();
+  } catch (error) {
+    console.warn('[ponds] vault check failed', error);
+  }
 }
 
 /** Makes sure the offscreen document exists. Safe to call concurrently. */
@@ -26,10 +43,10 @@ export async function ensureOffscreen(): Promise<void> {
   creating ??= browser.offscreen
     .createDocument({
       url: OFFSCREEN_PATH,
-      // No reason fits ML inference exactly; WORKERS is what Transformers.js extensions use
-      // (ONNX Runtime may spawn workers). The document is never closed by Chrome for this reason.
+      // No reason fits ML inference or folder access exactly; WORKERS is what Transformers.js
+      // extensions use (ONNX Runtime may spawn workers). Chrome never closes the document for it.
       reasons: ['WORKERS', 'BLOBS'],
-      justification: 'Runs on-device search and writes clip image blobs to the user’s chosen backup folder.',
+      justification: 'Runs on-device search and saves clips to the library folder the user chose.',
     })
     .catch(async (error: unknown) => {
       // Lost a race with another creator (e.g. after a worker restart).
@@ -49,17 +66,30 @@ async function hasOffscreen(): Promise<boolean> {
   return contexts.length > 0;
 }
 
-/** Asks the offscreen document to embed pending items. Never throws. */
-export async function kickEmbedding(): Promise<void> {
+/**
+ * Sends a request to the offscreen document, creating it first. Retries while
+ * the document is still starting up ("Receiving end does not exist").
+ */
+async function sendToOffscreen<T>(message: Record<string, unknown>, what: string): Promise<{ ok: true; value: T } | { ok: false }> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await ensureOffscreen();
-      await browser.runtime.sendMessage({ type: 'embed/kick', to: 'offscreen' });
-      return;
+      return { ok: true, value: (await browser.runtime.sendMessage({ ...message, to: 'offscreen' })) as T };
     } catch (error) {
-      // "Receiving end does not exist": the document is still starting up.
-      if (attempt === 2) console.warn('[ponds] could not kick embedding', error);
+      if (attempt === 2) console.warn(`[ponds] could not ${what}`, error);
       else await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
     }
   }
+  return { ok: false };
+}
+
+/** Asks the offscreen document to write the outbox and scan the vault. Never throws. */
+export async function kickVault(): Promise<void> {
+  await sendToOffscreen<void>({ type: 'vault/kick' }, 'kick the vault');
+}
+
+/** Changes a clip, queued or in the vault. False when it doesn't exist or couldn't be changed. Never throws. */
+export async function updateClipFromBackground(id: string, patch: ClipPatch): Promise<boolean> {
+  const result = await sendToOffscreen<boolean | undefined>({ type: 'clip/update', id, patch }, 'update a clip');
+  return result.ok && result.value === true;
 }

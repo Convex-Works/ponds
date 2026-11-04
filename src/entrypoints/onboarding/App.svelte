@@ -9,12 +9,16 @@
   import { openBrowserPage, openShortcutSettings, watchShortcut } from '@/shell/browser';
   import { formatBytes, type FormattedShortcut } from '@/shell/format';
   import { createModel } from '@/shell/model.svelte';
+  import { createVaultStatus } from '@/vault/status.svelte';
+  import VaultPanel from '@/vault/VaultPanel.svelte';
   import Demo from './Demo.svelte';
-  import BackupPanel from '@/backup/BackupPanel.svelte';
 
   let shortcut = $state<FormattedShortcut | null | undefined>(undefined);
   let gpu = $state<'checking' | 'ok' | 'missing'>('checking');
 
+  const vault = createVaultStatus();
+  /** A folder is chosen (even if it needs attention): clips have somewhere to go. */
+  const hasFolder = $derived(!!vault.status && vault.status.state !== 'none');
   const model = createModel();
   const modelState = $derived(model.status?.state);
   const progress = $derived(model.status?.progress);
@@ -67,8 +71,8 @@
     </p>
   </div>
 
-  <Section title="Your backup folder">
-    <BackupPanel />
+  <Section title="Library folder" id="folder">
+    <VaultPanel {vault} />
   </Section>
 
   <Demo {shortcut} />
@@ -137,10 +141,18 @@
     </Section>
 
     <Section title="Start">
-      <p class="max-w-[60ch] text-ink">Try it on any page: press {keysText} and click something.</p>
-      <div class="mt-4">
-        <Button variant="primary" size="lg" onclick={openLibrary}>Open your library</Button>
-      </div>
+      {#if hasFolder}
+        <p class="max-w-[60ch] text-ink">Try it on any page: press {keysText} and click something.</p>
+        <div class="mt-4">
+          <Button variant="primary" size="lg" onclick={openLibrary}>Open your library</Button>
+        </div>
+      {:else}
+        <p class="max-w-[60ch] text-ink">Ponds needs a folder for your library first.</p>
+        <p class="mt-1.5 max-w-[60ch]">Choose one above, then press {keysText} on any page and click something.</p>
+        <div class="mt-4">
+          <a href="#folder" class="text-ink underline underline-offset-2">Choose a folder</a>
+        </div>
+      {/if}
     </Section>
   </div>
 </main>

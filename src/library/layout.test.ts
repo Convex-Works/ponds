@@ -4,14 +4,11 @@ import { aspectOf, gridMetrics, masonry, MAX_TALL } from './layout';
 const opts = { columns: 3, gap: 10, columnWidth: 100, caption: 20, rowGap: 10 };
 
 describe('aspectOf', () => {
-  it('uses the crop when there is one', () => {
-    expect(aspectOf({ crop: { width: 400, height: 200 }, screenshot: { width: 1000, height: 1000 } })).toBe(2);
-  });
-  it('falls back to the screenshot for page clips', () => {
-    expect(aspectOf({ crop: null, screenshot: { width: 1600, height: 900 } })).toBeCloseTo(16 / 9);
+  it('uses the image size', () => {
+    expect(aspectOf({ image: { width: 400, height: 200 } })).toBe(2);
   });
   it('treats empty sizes as square', () => {
-    expect(aspectOf({ crop: { width: 0, height: 0 }, screenshot: { width: 0, height: 0 } })).toBe(1);
+    expect(aspectOf({ image: { width: 0, height: 0 } })).toBe(1);
   });
 });
 

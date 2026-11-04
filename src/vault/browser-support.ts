@@ -58,21 +58,21 @@ export function folderAccessHelp(browser: BrowserName, environment: FolderEnviro
   if (typeof environment.showDirectoryPicker === 'function') return null;
   if (environment.secure === false) return {
     message: 'Folder access is unavailable on this page.',
-    detail: 'Open Settings from the Ponds extension in your browser toolbar to choose a backup folder.',
+    detail: 'Open Settings from the Ponds extension in your browser toolbar to choose your library folder.',
   };
   if (environment.mobile) return {
-    message: 'Folder backups are unavailable in this mobile browser.',
-    detail: 'Set up Ponds in a desktop browser with folder access, such as Chrome or Edge.',
+    message: 'Mobile browsers don’t let extensions open folders.',
+    detail: 'Ponds keeps your library in a folder on your computer. Use it in a desktop browser with folder access, such as Chrome or Edge.',
   };
   if (browser === 'Brave') return {
     message: 'Folder access is turned off or unavailable in Brave.',
     settingsUrl: 'brave://flags/#file-system-access-api',
-    steps: ['Set File System Access API to Enabled and relaunch Brave.', 'Return to Ponds Settings and choose your backup folder.'],
+    steps: ['Set File System Access API to Enabled and relaunch Brave.', 'Return to Ponds and choose your library folder.'],
     detail: 'Ponds cannot enable this browser feature itself.',
   };
   if (browser === 'Firefox' || browser === 'Safari') return {
-    message: `Automatic folder backups are unavailable in ${browser}.`,
-    detail: 'Use a desktop browser with folder access, such as Chrome or Edge, to set up a backup folder.',
+    message: `${browser} doesn’t let extensions open folders.`,
+    detail: 'Ponds keeps your library in a folder on your computer, which needs a browser with folder access, such as Chrome or Edge.',
   };
   if (browser === 'Chrome' || browser === 'Edge') return {
     message: `Folder access is turned off or unavailable in ${browser}.`,

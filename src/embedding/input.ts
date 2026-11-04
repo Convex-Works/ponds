@@ -1,14 +1,15 @@
-// Builds the text that goes into the model next to an item's image. Pure, so
+// Builds the text that goes into the model next to a clip's image. Pure, so
 // it can be tested without the model.
 //
 // EmbeddingGemma 2 prompts (model card, "Task Instruction Prefixes"):
 //   query:    `task: search result | query: {query}`
 //   document: `title: {title or "none"} | text: {content}`
 // Media go in the text as `<|image|>` placeholders. The "meaning" vector is a
-// search document whose content is the crop image followed by what we know
+// search document whose content is the clip's image followed by what we know
 // about it; the "visual" vector is the image alone, without any prompt.
 
-import type { Item } from '@/shared/types';
+import { clipTitle } from '../shared/clip';
+import type { Clip } from '../shared/types';
 
 export const IMAGE_PLACEHOLDER = '<|image|>';
 
@@ -42,17 +43,17 @@ export function queryPrompt(query: string): string {
 }
 
 /**
- * The meaning-vector document for an item: title, then the image, then note,
+ * The meaning-vector document for a clip: title, then the image, then note,
  * element context, source and the opening of the page. Contains exactly one
  * image placeholder.
  */
-export function meaningPrompt(item: Item): string {
-  const title = clean(item.page.title, LIMITS.title) || 'none';
+export function meaningPrompt(clip: Clip): string {
+  const title = clean(clipTitle(clip), LIMITS.title) || 'none';
   const parts = new Parts();
 
-  parts.add(clean(item.note, LIMITS.note));
+  parts.add(clean(clip.note, LIMITS.note));
 
-  const context = item.context;
+  const context = clip.context;
   if (context) {
     parts.add(clean(context.label, LIMITS.label));
     parts.add(clean(context.alt ?? '', LIMITS.alt));
@@ -65,13 +66,15 @@ export function meaningPrompt(item: Item): string {
     parts.add(clean(context.text, LIMITS.text));
   }
 
-  const page = item.page;
-  const byline = [page.domain, page.site, page.author && `by ${page.author}`]
-    .map((s) => clean(s ?? '', LIMITS.byline))
-    .filter(Boolean);
-  parts.add(unique(byline).join(' · '));
-  parts.add(clean(page.description ?? '', LIMITS.description));
-  parts.add(clean(markdownToText(item.content), CONTENT_OPENING_CHARS));
+  const source = clip.source;
+  if (source) {
+    const byline = [source.domain, source.site, source.author && `by ${source.author}`]
+      .map((s) => clean(s ?? '', LIMITS.byline))
+      .filter(Boolean);
+    parts.add(unique(byline).join(' · '));
+    parts.add(clean(source.description ?? '', LIMITS.description));
+  }
+  parts.add(clean(markdownToText(clip.content), CONTENT_OPENING_CHARS));
 
   // Title appears in the prefix; don't repeat it in the body.
   const body = parts.join(title);

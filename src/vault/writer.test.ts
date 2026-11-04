@@ -1,0 +1,275 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
+import { serializeClip } from './format';
+import { fakeDecode, imageBytes, MemoryDirectory, outboxEntry } from './test-helpers';
+
+vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
+
+const NOW = Date.parse('2026-11-03T10:00:00.000Z');
+const DAY = 24 * 60 * 60 * 1000;
+const PATH = 'Clips/2026-11-03 Pricing.png';
+
+let vault: MemoryDirectory;
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vault = new MemoryDirectory();
+});
+
+async function load() {
+  const db = await import('../shared/db');
+  const writer = await import('./writer');
+  const { scan } = await import('./scan');
+  const { emit } = await import('../shared/messages');
+  vi.mocked(emit).mockClear();
+  const rescan = (now = NOW) => scan(vault.handle, { decode: fakeDecode, now: () => now });
+  return { ...db, ...writer, rescan, emit: vi.mocked(emit) };
+}
+
+/** A clip written to the vault by flushing it from the outbox. */
+async function written(id = 'c1', extra: Partial<Parameters<typeof outboxEntry>[0]> = {}) {
+  const { queueClip, flush } = await load();
+  const entry = await outboxEntry({ id, ...extra });
+  await queueClip(entry);
+  await flush(vault.handle);
+  return entry;
+}
+
+describe('flush', () => {
+  it('writes the image, viewport, page text and, last, the record', async () => {
+    const { queueClip, flush, getClip, outboxSize, allFileEntries, emit } = await load();
+    const viewport = new Blob(['viewport'], { type: 'image/webp' });
+    const entry = await outboxEntry({ id: 'c1', content: '# Pricing' }, undefined, { viewport });
+    await queueClip(entry);
+    expect(await flush(vault.handle)).toEqual(['c1']);
+
+    expect(vault.writes).toEqual([PATH, '.ponds/clips/c1/viewport.webp', '.ponds/clips/c1/page.md', '.ponds/clips/c1/clip.json']);
+    expect(await vault.text(PATH)).toBe(await entry.image.text());
+    expect(await vault.text('.ponds/clips/c1/page.md')).toBe('# Pricing');
+    const json = await vault.json('.ponds/clips/c1/clip.json');
+    expect(json).toMatchObject({ format: 'ponds.clip', id: 'c1', kind: 'element', note: 'A note', image: { path: PATH } });
+    expect(json.content).toBeUndefined();
+    expect(await outboxSize()).toBe(0);
+    expect(await getClip('c1')).toEqual(entry.clip);
+    expect((await allFileEntries()).map((e) => e.path)).toEqual([PATH]);
+    expect(emit).toHaveBeenCalledWith('event/clips', { ids: ['c1'] });
+  });
+
+  it('writes no page.md without page text, and a later scan changes nothing', async () => {
+    const { rescan } = await load();
+    await written();
+    expect(vault.get('.ponds/clips/c1/page.md')).toBeUndefined();
+    const writes = vault.writes.length;
+    expect(await rescan()).toEqual({ changed: [], damaged: 0, stopped: false });
+    expect(vault.writes.length).toBe(writes);
+  });
+
+  it('gives the same image saved twice its own file', async () => {
+    const { queueClip, flush, getClip, rescan, listClips } = await load();
+    const bytes = imageBytes(100, 80, 'same');
+    await queueClip(await outboxEntry({ id: 'c1' }, bytes));
+    await flush(vault.handle);
+    await queueClip(await outboxEntry({ id: 'c2' }, bytes));
+    await flush(vault.handle);
+    expect((await getClip('c1'))!.image.path).toBe(PATH);
+    expect((await getClip('c2'))!.image.path).toBe('Clips/2026-11-03 Pricing 2.png');
+    await rescan();
+    expect((await listClips()).map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+  });
+
+  it('picks a free name when the path is taken', async () => {
+    const { queueClip, flush, getClip } = await load();
+    vault.put(PATH, 'someone else’s file');
+    vault.put('Clips/2026-11-03 Pricing 2.png/inside.txt', 'a folder by that name');
+    await queueClip(await outboxEntry({ id: 'c1' }));
+    await flush(vault.handle);
+    expect(await vault.text(PATH)).toBe('someone else’s file');
+    expect((await getClip('c1'))?.image.path).toBe('Clips/2026-11-03 Pricing 3.png');
+    expect((await vault.json('.ponds/clips/c1/clip.json')).image.path).toBe('Clips/2026-11-03 Pricing 3.png');
+  });
+
+  it('writes clips oldest first, each getting its own name', async () => {
+    const { queueClip, flush, listClips } = await load();
+    await queueClip(await outboxEntry({ id: 'b', createdAt: 2 }, imageBytes(1, 1, 'b')));
+    await queueClip(await outboxEntry({ id: 'a', createdAt: 1 }, imageBytes(1, 1, 'a')));
+    expect(await flush(vault.handle)).toEqual(['a', 'b']);
+    expect((await listClips()).map((c) => [c.id, c.image.path])).toEqual([
+      ['b', 'Clips/2026-11-03 Pricing 2.png'],
+      ['a', PATH],
+    ]);
+  });
+
+  it('reuses its own image after a write that was cut short', async () => {
+    const { queueClip, flush, getClip } = await load();
+    const entry = await outboxEntry({ id: 'c1' });
+    vault.put(PATH, entry.image);
+    await queueClip(entry);
+    await flush(vault.handle);
+    expect((await getClip('c1'))?.image.path).toBe(PATH);
+    expect(vault.paths().filter((p) => p.startsWith('Clips/'))).toEqual([PATH]);
+  });
+
+  it('leaves the clip queued when a write fails, and finishes on the next try', async () => {
+    const { queueClip, flush, getOutbox, getClip } = await load();
+    const entry = await outboxEntry({ id: 'c1' });
+    await queueClip(entry);
+    vault.shared.failWrites.add('.ponds/clips/c1/clip.json');
+    await expect(flush(vault.handle)).rejects.toThrow('Disk full');
+    expect(await getOutbox('c1')).toBeDefined();
+    // Like Chrome, creating the file left it empty; an empty record is no record.
+    expect(vault.get('.ponds/clips/c1/clip.json')?.size).toBe(0);
+
+    vault.shared.failWrites.clear();
+    await flush(vault.handle);
+    expect(await getOutbox('c1')).toBeUndefined();
+    expect((await getClip('c1'))?.image.path).toBe(PATH); // not "Pricing 2": the half-written image was its own
+  });
+
+  it('takes over the empty file a failed image write leaves', async () => {
+    const { queueClip, flush, getClip } = await load();
+    await queueClip(await outboxEntry({ id: 'c1' }));
+    vault.shared.failWrites.add(PATH);
+    await expect(flush(vault.handle)).rejects.toThrow();
+    expect(vault.get(PATH)?.size).toBe(0);
+    vault.shared.failWrites.clear();
+    await flush(vault.handle);
+    expect((await getClip('c1'))?.image.path).toBe(PATH);
+  });
+
+  it('stops before the next clip when asked to', async () => {
+    const { queueClip, flush, outboxSize } = await load();
+    await queueClip(await outboxEntry({ id: 'a' }));
+    expect(await flush(vault.handle, () => true)).toEqual([]);
+    expect(await outboxSize()).toBe(1);
+  });
+});
+
+describe('updateClip', () => {
+  it('changes a queued clip in the outbox, without the vault', async () => {
+    const { queueClip, updateClip, getOutbox, getClip } = await load();
+    await queueClip(await outboxEntry({ id: 'q1' }));
+    expect(await updateClip(undefined, 'q1', { note: 'Typed later', content: 'text' }, NOW)).toBe(true);
+    expect((await getOutbox('q1'))?.clip).toMatchObject({ note: 'Typed later', content: 'text', updatedAt: NOW });
+    expect(await getClip('q1')).toMatchObject({ note: 'Typed later' });
+  });
+
+  it('rewrites the record, keeping unknown fields, and writes or removes page.md', async () => {
+    const { updateClip, getClip } = await load();
+    await written();
+    const path = '.ponds/clips/c1/clip.json';
+    const json = await vault.json(path);
+    vault.put(path, JSON.stringify({ ...json, comments: [{ text: 'hi' }] }));
+
+    const source = { url: 'https://example.com', title: 'Example', domain: 'example.com' };
+    expect(await updateClip(vault.handle, 'c1', { note: 'New note', source, content: '# Page' }, NOW)).toBe(true);
+    expect(await vault.json(path)).toMatchObject({ note: 'New note', source, updated: new Date(NOW).toISOString(), comments: [{ text: 'hi' }] });
+    expect(await vault.text('.ponds/clips/c1/page.md')).toBe('# Page');
+    expect(await getClip('c1')).toMatchObject({ note: 'New note', content: '# Page', updatedAt: NOW });
+
+    await updateClip(vault.handle, 'c1', { content: '' }, NOW + 1);
+    expect(vault.get('.ponds/clips/c1/page.md')).toBeUndefined();
+    expect((await getClip('c1'))?.content).toBe('');
+  });
+
+  it('refuses unknown clips and damaged records, leaving them as they are', async () => {
+    const { updateClip } = await load();
+    expect(await updateClip(vault.handle, 'nope', { note: 'x' })).toBe(false);
+    vault.put('.ponds/clips/c1/clip.json', '{ broken');
+    expect(await updateClip(vault.handle, 'c1', { note: 'x' })).toBe(false);
+    expect(await vault.text('.ponds/clips/c1/clip.json')).toBe('{ broken');
+    expect(await updateClip(undefined, 'c1', { note: 'x' })).toBe(false);
+  });
+
+  it('keeps a hidden clip out of the mirror', async () => {
+    const { updateClip, getClip, rescan } = await load();
+    await written();
+    vault.delete(PATH);
+    await rescan();
+    expect(await updateClip(vault.handle, 'c1', { note: 'Still editable' })).toBe(true);
+    expect(await getClip('c1')).toBeUndefined();
+    expect((await vault.json('.ponds/clips/c1/clip.json')).note).toBe('Still editable');
+  });
+});
+
+describe('removeClip', () => {
+  it('tidies what a cut-short write left when a queued clip is deleted', async () => {
+    const { queueClip, removeClip, rescan, listClips } = await load();
+    const entry = await outboxEntry({ id: 'c1' }, undefined, { viewport: new Blob(['viewport']) });
+    await queueClip(entry);
+    // The image and viewport made it; the record didn't.
+    vault.put(PATH, entry.image);
+    vault.put('.ponds/clips/c1/viewport.webp', 'viewport');
+    expect(await removeClip(vault.handle, 'c1')).toBe(true);
+    expect(vault.get(PATH)).toBeUndefined();
+    expect(vault.get('.ponds/clips/c1/viewport.webp')).toBeUndefined();
+    await rescan();
+    expect(await listClips()).toEqual([]);
+  });
+
+  it('moves the image and the clip folder to the trash', async () => {
+    const { removeClip, getClip, allFileEntries, rescan } = await load();
+    await written('c1', { content: '# Page' });
+    expect(await removeClip(vault.handle, 'c1', NOW)).toBe(true);
+    const trash = `.ponds/trash/${NOW}-c1`;
+    expect(vault.paths()).toEqual([
+      `${trash}/2026-11-03 Pricing.png`,
+      `${trash}/clip/clip.json`,
+      `${trash}/clip/page.md`,
+    ]);
+    expect(await getClip('c1')).toBeUndefined();
+    expect(await allFileEntries()).toEqual([]);
+    // Trashed files are hidden from scans, so nothing comes back.
+    expect((await rescan()).changed).toEqual([]);
+  });
+
+  it('drops a queued clip from the outbox', async () => {
+    const { queueClip, removeClip, getOutbox, getClip } = await load();
+    await queueClip(await outboxEntry({ id: 'q1' }));
+    expect(await removeClip(undefined, 'q1')).toBe(true);
+    expect(await getOutbox('q1')).toBeUndefined();
+    expect(await getClip('q1')).toBeUndefined();
+  });
+
+  it('removes nothing when copying to the trash fails', async () => {
+    const { removeClip, getClip } = await load();
+    await written();
+    vault.shared.failWrites.add(`.ponds/trash/${NOW}-c1/clip/clip.json`);
+    await expect(removeClip(vault.handle, 'c1', NOW)).rejects.toThrow();
+    expect(vault.get(PATH)).toBeDefined();
+    expect(vault.get('.ponds/clips/c1/clip.json')).toBeDefined();
+    expect(await getClip('c1')).toBeDefined();
+  });
+
+  it('trashes a clip whose image is already gone', async () => {
+    const { removeClip } = await load();
+    await written();
+    vault.delete(PATH);
+    expect(await removeClip(vault.handle, 'c1', NOW)).toBe(true);
+    expect(vault.paths()).toEqual([`.ponds/trash/${NOW}-c1/clip/clip.json`]);
+  });
+
+  it('is false for a clip that doesn’t exist', async () => {
+    const { removeClip } = await load();
+    expect(await removeClip(vault.handle, 'nope')).toBe(false);
+  });
+
+  it('trash is pruned by the scan after 30 days', async () => {
+    const { removeClip, rescan } = await load();
+    await written();
+    await removeClip(vault.handle, 'c1', NOW);
+    await rescan(NOW + 29 * DAY);
+    expect(vault.paths()).toHaveLength(2);
+    await rescan(NOW + 31 * DAY);
+    expect(vault.paths()).toEqual([]);
+  });
+});
+
+describe('records written by Ponds', () => {
+  it('round-trip through serializeClip', async () => {
+    const entry = await written();
+    const { content: _, ...record } = entry.clip;
+    expect(await vault.text('.ponds/clips/c1/clip.json')).toBe(serializeClip(record));
+  });
+});

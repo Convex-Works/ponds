@@ -1,13 +1,17 @@
 // Every message between Ponds' parts. Each request names who answers it
 // (`background` or `offscreen`); events go to every open extension page.
 //
-//   selector (page) ──capture/save──────────────► background ──► IndexedDB
+//   selector (page) ──capture/save──────────────► background ──► outbox (IndexedDB)
 //   popup ──capture/start, capture/page, page/extract──► background
-//   pages ──model/*, embed/query──► offscreen (created on demand by background)
-//   background, offscreen ──event/*──► library, onboarding, popup
+//   background, pages ──vault/*, clip/*, model/*, embed/query──► offscreen
+//   background, offscreen ──event/*──► library, onboarding, options, popup
+//
+// The offscreen document (created on demand by the background) is the only
+// writer of the vault folder. Everyone else reads it, or queues new clips
+// in the outbox and asks the offscreen document to write them.
 
 import { browser } from 'wxt/browser';
-import type { Anchor, ElementContext, PageExtract, Rect } from './types';
+import type { Anchor, ElementContext, PageExtract, PageMeta, Rect } from './types';
 
 export type ModelState =
   | 'idle' // not loaded, nothing happening
@@ -25,6 +29,46 @@ export interface ModelStatus {
 }
 
 export type SaveResult = { ok: true; id: string } | { ok: false; error: string };
+
+/**
+ * - `none`: no vault chosen yet (onboarding)
+ * - `locked`: chosen, but folder access has to be allowed again (needs a click in a page)
+ * - `unavailable`: the folder can't be read (moved, deleted, unplugged); `error` says why
+ * - `ready`: readable and writable
+ */
+export type VaultState = 'none' | 'locked' | 'unavailable' | 'ready';
+
+export interface VaultStatus {
+  state: VaultState;
+  /** The folder's name. */
+  name?: string;
+  error?: string;
+  /** Clips saved but not yet written to the folder. */
+  queued: number;
+  /** `clip.json` files that couldn't be read in the last scan (left untouched). */
+  damaged: number;
+  /** Indexing in progress right now (later changes come as `event/indexing`). */
+  indexing: IndexingProgress;
+}
+
+/**
+ * Indexing work in progress, or null when there is none. `scanning`: reading
+ * images in the folder that Ponds hasn't seen before (`done` of `total`
+ * hashed; `total` 0 while a folder seen for the first time is listed);
+ * routine scans that read nothing new don't report. `embedding`:
+ * computing search vectors, `done` of `total` clips are indexed.
+ */
+export type IndexingProgress =
+  | { phase: 'scanning'; done: number; total: number }
+  | { phase: 'embedding'; done: number; total: number }
+  | null;
+
+/** What a `clip/update` may change. */
+export interface ClipPatch {
+  note?: string;
+  source?: PageMeta;
+  content?: string;
+}
 
 /** Requests and their responses, keyed by type. */
 export interface Requests {
@@ -63,24 +107,34 @@ export interface Requests {
     anchor?: Anchor;
     response: SaveResult;
   };
-  /** Sets an item's note (the note panel after "Save Image to Ponds"). The item is embedded again. */
-  'item/note': { to: 'background'; id: string; note: string; response: boolean };
+  /** Sets a clip's note (the note panel after "Save Image to Ponds"). Waits for a save still in progress. */
+  'clip/note': { to: 'background'; id: string; note: string; response: boolean };
   /** Clip the whole visible page (popup "Clip page"). */
   'capture/page': { to: 'background'; tabId: number; note: string; response: SaveResult };
   /** Run Defuddle on a tab and return what it found (popup metadata). `null` when the page can't be read. */
   'page/extract': { to: 'background'; tabId: number; response: PageExtract | null };
-  /** Open the library, or focus it if it is already open. Optionally on one item. */
-  'library/open': { to: 'background'; itemId?: string; response: void };
+  /** Open the library, or focus it if it is already open. Optionally on one clip. */
+  'library/open': { to: 'background'; clipId?: string; response: void };
   /** Make sure the offscreen document exists. Pages call this before talking to it. */
   'offscreen/ensure': { to: 'background'; response: void };
 
   // ── answered by offscreen ──
-  'backup/kick': { to: 'offscreen'; force?: boolean; response: boolean };
+  'vault/status': { to: 'offscreen'; response: VaultStatus };
+  /** Write the outbox and scan the folder. Returns at once; work happens in the background. */
+  'vault/kick': { to: 'offscreen'; response: void };
+  /**
+   * The vault config in IndexedDB changed (a folder was chosen): drop caches
+   * built from the old folder, then write the outbox and scan. Resolves once
+   * the folder is set up (`.ponds/vault.json`), not when the scan is done.
+   */
+  'vault/open': { to: 'offscreen'; response: VaultStatus };
+  /** Change a clip (in the outbox or the vault). False when it doesn't exist. Re-indexed as needed. */
+  'clip/update': { to: 'offscreen'; id: string; patch: ClipPatch; response: boolean };
+  /** Move a clip's image and record to the vault trash (or drop it from the outbox). */
+  'clip/delete': { to: 'offscreen'; id: string; response: boolean };
   /** Start loading the model if it isn't loaded or loading. Returns the current status. */
   'model/load': { to: 'offscreen'; response: ModelStatus };
   'model/status': { to: 'offscreen'; response: ModelStatus };
-  /** Embed any items still pending. Returns at once; work happens in the background. */
-  'embed/kick': { to: 'offscreen'; response: void };
   /** Embed a text search query into the meaning space. */
   'embed/query': { to: 'offscreen'; text: string; response: { vector: number[] } | { error: string } };
 }
@@ -88,8 +142,10 @@ export interface Requests {
 /** Events broadcast to every open extension page. No response. */
 export interface Events {
   'event/model': { status: ModelStatus };
-  /** Items were added, changed, embedded or deleted. */
-  'event/items': { ids: string[] };
+  /** Clips were added, changed, indexed or removed (re-read them from IndexedDB). */
+  'event/clips': { ids: string[] };
+  'event/vault': { status: VaultStatus };
+  'event/indexing': { progress: IndexingProgress };
 }
 
 export type RequestType = keyof Requests;

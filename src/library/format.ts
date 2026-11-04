@@ -1,44 +1,47 @@
 // Text shown in the library. Pure.
 
-import type { ItemKind } from '../shared/types';
+import { baseName, clipTitle } from '../shared/clip';
+import type { Clip, ClipKind } from '../shared/types';
 
-/** What we call a clip in words: its note, else the page title, else what was picked. */
-export function itemLabel(item: {
-  note: string;
-  page: { title: string; domain: string };
-  context?: { label: string };
-  file?: { fileName: string };
-}): string {
+/** What we call a clip in words: its note, else its title, else what was picked, else its file name. */
+export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'>): string {
   return (
-    item.note.trim() ||
-    item.page.title.trim() ||
-    item.context?.label.trim() ||
-    item.file?.fileName ||
-    item.page.domain ||
+    clip.note.trim() ||
+    clipTitle(clip) ||
+    clip.context?.label.trim() ||
+    baseName(clip.image.path) ||
+    clip.source?.domain ||
     'Untitled clip'
   );
 }
 
-/** The quiet second line under a block: the site, or "Upload" for dropped images. */
-export function sourceLabel(item: { kind: ItemKind; page: { domain: string } }): string {
-  return item.kind === 'upload' ? 'Upload' : item.page.domain;
+/** The folder a vault path is in, '' at the root: `moodboard/a.jpg` → `moodboard`. */
+export function folderOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? '' : path.slice(0, slash);
 }
 
-/** "4032 × 3024 · 3.1 MB · JPEG" for an uploaded file. */
+/** The quiet second line under a block: the site, or for image files the folder they're in. */
+export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'image'>): string {
+  if (clip.kind === 'file') return baseName(folderOf(clip.image.path)) || 'Vault';
+  return clip.source?.domain ?? '';
+}
+
+/** "4032 × 3024 · 3.1 MB · JPEG" for an image file. */
 export function fileSummary(width: number, height: number, bytes: number, format: string): string {
   const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${width} × ${height} · ${size} · ${format}`;
 }
 
-const KIND_LABELS: Record<ItemKind, string> = {
+const KIND_LABELS: Record<ClipKind, string> = {
   element: 'Picked element',
   region: 'Dragged area',
   page: 'Whole page',
-  upload: 'Uploaded image',
   image: 'Saved image',
+  file: 'Image file',
 };
 
-export function kindLabel(kind: ItemKind): string {
+export function kindLabel(kind: ClipKind): string {
   return KIND_LABELS[kind] ?? kind;
 }
 
@@ -75,8 +78,14 @@ export function formatPublished(value: string, locale?: string): string {
   return new Date(t).toLocaleDateString(locale, { dateStyle: 'long' });
 }
 
+/** "5,000" (or "5.000"…) in the user's locale. */
+export function formatNumber(n: number, locale?: string): string {
+  return n.toLocaleString(locale);
+}
+
+/** "1 clip", "5,000 clips", the number in the user's locale. */
 export function formatCount(n: number, one: string, many: string, locale?: string): string {
-  return `${n.toLocaleString(locale ?? 'en')} ${n === 1 ? one : many}`;
+  return `${formatNumber(n, locale)} ${n === 1 ? one : many}`;
 }
 
 /** "312 MB", "1.2 GB". */

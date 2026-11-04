@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import type { Item, ItemVectors } from './types';
+import type { Clip, ClipVectors } from './types';
 import { SEMANTIC_FLOOR, cosine, search, similarTo, tokenize } from './search';
 
 const DIM = 8;
 
-function item(id: string, over: Partial<Item> = {}, page: Partial<Item['page']> = {}): Item {
+function item(id: string, over: Partial<Clip> = {}, source: Partial<NonNullable<Clip['source']>> = {}): Clip {
   return {
     id,
-    schemaVersion: 1,
     kind: 'element',
     createdAt: 0,
     updatedAt: 0,
-    deletedAt: null,
     note: '',
-    page: { url: `https://example.com/${id}`, title: '', domain: 'example.com', ...page },
+    image: { path: `Clips/${id}.webp`, sha256: '00', size: 1, width: 1, height: 1 },
+    source: { url: `https://example.com/${id}`, title: '', domain: 'example.com', ...source },
     content: '',
-    screenshot: { width: 1, height: 1, dpr: 1 },
-    crop: null,
-    selection: null,
-    embedding: { state: 'done' },
     ...over,
   };
+}
+
+/** A `file` clip: no source, titled by its file name. */
+function file(id: string, path: string, over: Partial<Clip> = {}): Clip {
+  return item(id, { kind: 'file', source: undefined, image: { path, sha256: '00', size: 1, width: 1, height: 1 }, ...over });
 }
 
 /** Unit vector pointing mostly along `axis`, with a share `mix` of axis+1. */
@@ -39,8 +39,8 @@ function atCosine(c: number): Float32Array {
   return v;
 }
 
-function vec(id: string, visual: Float32Array, meaning: Float32Array): ItemVectors {
-  return { id, model: 'm', visual, meaning };
+function vec(id: string, visual: Float32Array, meaning: Float32Array): ClipVectors {
+  return { id, fingerprint: 'f', state: 'done', model: 'm', visual, meaning };
 }
 
 const ids = (r: { id: string }[]) => r.map((x) => x.id);
@@ -141,6 +141,26 @@ describe('search: keywords', () => {
     expect(ids(search('subscribe', [a, b], []))).toEqual(['a', 'b']);
   });
 
+  it('finds file clips by name and folder, but not by generated names alone', () => {
+    const poster = file('poster', 'moodboard/Brutalist/Swiss_poster.jpg');
+    const camera = file('camera', 'Trips/IMG_2034.JPG');
+    const capture = item('capture', {}, { title: 'Moodboard tips' });
+    expect(ids(search('swiss poster', [poster, camera, capture], []))).toEqual(['poster']);
+    // Title beats folder.
+    expect(ids(search('moodboard', [poster, camera, capture], []))).toEqual(['capture', 'poster']);
+    expect(ids(search('brutalist', [poster, camera], []))).toEqual(['poster']);
+    expect(ids(search('img 2034', [poster, camera], []))).toEqual(['camera']);
+    // Captures aren't found by the vault folder they were saved to.
+    expect(ids(search('clips', [capture], []))).toEqual([]);
+  });
+
+  it('re-indexes a file clip when it is renamed or moved', () => {
+    const a = file('f', 'old/Poster.jpg');
+    expect(ids(search('flyer', [a], []))).toEqual([]);
+    expect(ids(search('flyer', [{ ...a, image: { ...a.image, path: 'old/Flyer.jpg' } }], []))).toEqual(['f']);
+    expect(ids(search('new', [{ ...a, image: { ...a.image, path: 'new/Flyer.jpg' } }], []))).toEqual(['f']);
+  });
+
   it('re-indexes an item when it changes', () => {
     const a = item('a', { note: 'before', updatedAt: 1 });
     expect(ids(search('after', [a], []))).toEqual([]);
@@ -183,8 +203,8 @@ describe('search: hybrid', () => {
 describe('search: speed', () => {
   it('handles 10k items quickly', () => {
     const words = ['alpha', 'beta', 'gamma', 'delta', 'github', 'design', 'colour', 'type', 'grid', 'shoes'];
-    const items: Item[] = [];
-    const vectors: ItemVectors[] = [];
+    const items: Clip[] = [];
+    const vectors: ClipVectors[] = [];
     for (let i = 0; i < 10_000; i++) {
       const w = (k: number) => words[(i * 7 + k) % words.length];
       items.push(
@@ -193,7 +213,7 @@ describe('search: speed', () => {
       const m = new Float32Array(768).map(() => Math.random() - 0.5);
       let n = 0;
       for (const x of m) n += x * x;
-      vectors.push({ id: String(i), model: 'm', visual: m, meaning: m.map((x) => x / Math.sqrt(n)) });
+      vectors.push(vec(String(i), m, m.map((x) => x / Math.sqrt(n))));
     }
     const q = vectors[0]!.meaning;
     search('warm up', items, vectors, q); // builds the keyword index once

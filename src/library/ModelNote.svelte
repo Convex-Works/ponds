@@ -11,7 +11,7 @@
 
 {#if status?.state === 'unsupported'}
   <p class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
-    This browser can’t run the search model because WebGPU isn’t available, so search by meaning and similar items
+    This browser can’t run the search model because WebGPU isn’t available, so search by meaning and similar clips
     are off. Search by words still works.
   </p>
 {:else if status?.state === 'downloading'}

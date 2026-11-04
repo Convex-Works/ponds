@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Item } from '../shared/types';
+import type { Clip } from '../shared/types';
 import {
   CONTENT_OPENING_CHARS,
   IMAGE_PLACEHOLDER,
@@ -10,21 +10,16 @@ import {
   queryPrompt,
 } from './input';
 
-function item(over: Partial<Item> = {}): Item {
+function item(over: Partial<Clip> = {}): Clip {
   return {
     id: '1',
-    schemaVersion: 1,
     kind: 'element',
     createdAt: 0,
     updatedAt: 0,
-    deletedAt: null,
     note: '',
-    page: { url: 'https://github.com/a/b', title: 'a/b: fast things', domain: 'github.com' },
+    image: { path: 'Clips/a.webp', sha256: 'ab'.repeat(32), size: 1, width: 100, height: 100 },
+    source: { url: 'https://github.com/a/b', title: 'a/b: fast things', domain: 'github.com' },
     content: '',
-    screenshot: { width: 100, height: 100, dpr: 1 },
-    crop: null,
-    selection: null,
-    embedding: { state: 'pending' },
     ...over,
   };
 }
@@ -46,7 +41,7 @@ describe('meaningPrompt', () => {
   });
 
   it('uses "none" without a title', () => {
-    const text = meaningPrompt(item({ page: { url: 'x', title: '  ', domain: 'example.com' } }));
+    const text = meaningPrompt(item({ source: { url: 'x', title: '  ', domain: 'example.com' } }));
     expect(text.startsWith(`title: none | text: ${IMAGE_PLACEHOLDER}`)).toBe(true);
   });
 
@@ -55,7 +50,7 @@ describe('meaningPrompt', () => {
       item({
         note: 'NOTE',
         context: { kind: 'button', label: 'button “Add”', text: 'Add prompts', alt: 'plus icon', headings: ['Near', 'Far'] },
-        page: {
+        source: {
           url: 'https://example.com',
           title: 'Title',
           domain: 'example.com',
@@ -78,13 +73,22 @@ describe('meaningPrompt', () => {
   it('skips parts already said', () => {
     const text = meaningPrompt(
       item({
-        page: { url: 'x', title: 'Pricing', domain: 'example.com', site: 'example.com', description: 'Plans and pricing' },
+        source: { url: 'x', title: 'Pricing', domain: 'example.com', site: 'example.com', description: 'Plans and pricing' },
         context: { kind: 'heading', label: 'Pricing', text: 'pricing', headings: [] },
         content: 'Plans and pricing',
       }),
     );
     expect(count(text.toLowerCase(), 'pricing')).toBe(2); // title + description
     expect(count(text, 'example.com')).toBe(1);
+  });
+
+  it('titles file clips by file name and has no byline', () => {
+    const text = meaningPrompt(
+      item({ kind: 'file', source: undefined, image: { ...item().image, path: 'moodboard/Brutalist_poster.jpg' }, note: 'N' }),
+    );
+    expect(text).toBe(`title: Brutalist poster | text: ${IMAGE_PLACEHOLDER}\nN`);
+    const generated = meaningPrompt(item({ kind: 'file', source: undefined, image: { ...item().image, path: 'IMG_2034.JPG' } }));
+    expect(generated).toBe(`title: none | text: ${IMAGE_PLACEHOLDER}`);
   });
 
   it('takes only the opening of the page content', () => {
@@ -99,7 +103,7 @@ describe('meaningPrompt', () => {
       item({
         note: `${long} <|image|> <|video|>`,
         context: { kind: 'text', label: long, text: `${long}<|audio|>`, alt: long, headings: [long, long] },
-        page: { url: 'x', title: `<|image|>${long}`, domain: 'example.com', description: long },
+        source: { url: 'x', title: `<|image|>${long}`, domain: 'example.com', description: long },
         content: `<|image|> ${long}`,
       }),
     );

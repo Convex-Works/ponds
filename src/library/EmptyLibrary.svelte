@@ -1,11 +1,13 @@
 <script lang="ts">
   import { browser } from 'wxt/browser';
   import { isMacPlatform, shortcutKeys } from './format';
+  import { library } from './library.svelte';
 
   const mac = isMacPlatform();
   // Show the manifest default until Chrome tells us the real binding.
   let keys = $state<string[]>(shortcutKeys(mac ? 'MacCtrl+Period' : 'Ctrl+Period', mac));
   const spoken = $derived(keys.join(mac ? ' ' : ' + '));
+  const folder = $derived(library.vault?.name);
 
   $effect(() => {
     browser.commands.getAll().then(
@@ -47,7 +49,10 @@
       </p>
     {/if}
     <p>To keep the whole visible page, click Ponds in the toolbar and choose Clip page.</p>
-    <p>You can also drop image files anywhere on this page to add them.</p>
+    <p>
+      You can also drop image files anywhere on this page, or put images into {folder ? `“${folder}”` : 'your library folder'}
+      in {mac ? 'Finder' : 'File Explorer'}. Any image in the folder shows up here.
+    </p>
   </div>
 </section>
 

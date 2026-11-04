@@ -1,14 +1,12 @@
-// The offscreen document: runs EmbeddingGemma 2 on WebGPU and embeds items
-// in the background. Created on demand by the background (see
-// background/offscreen.ts). Only `chrome.runtime` is available here, but
-// IndexedDB and the Cache API work (same extension origin).
+// The offscreen document: the only writer of the vault folder (vault/service.ts),
+// and where EmbeddingGemma 2 runs on WebGPU to index clips. Created on demand
+// by the background (see background/offscreen.ts). Only `chrome.runtime` is
+// available here, but IndexedDB and the Cache API work (same extension origin).
 
 import { emit, handle } from '@/shared/messages';
 import { embedQuery, getStatus, onStatus, startLoad } from '@/embedding/model';
 import { kickQueue } from '@/embedding/queue';
-import { runBackup } from '@/backup/service';
-
-let backupJob: Promise<void> | undefined;
+import { deleteClip, kickVault, openVault, startVault, updateClip, vaultStatus } from '@/vault/service';
 
 onStatus((status) => {
   emit('event/model', { status });
@@ -16,15 +14,15 @@ onStatus((status) => {
 });
 
 handle('offscreen', {
-  'backup/kick': ({ force }) => {
-    if (!backupJob) backupJob = runBackup(force).catch((error) => console.warn('[ponds] backup failed', error)).finally(() => { backupJob = undefined; });
-    return true;
+  'vault/status': () => vaultStatus(),
+  'vault/kick': () => {
+    kickVault();
   },
+  'vault/open': () => openVault(),
+  'clip/update': ({ id, patch }) => updateClip(id, patch),
+  'clip/delete': ({ id }) => deleteClip(id),
   'model/status': () => getStatus(),
   'model/load': () => startLoad(),
-  'embed/kick': () => {
-    kickQueue();
-  },
   'embed/query': async ({ text }) => {
     try {
       return { vector: Array.from(await embedQuery(text)) };
@@ -33,3 +31,5 @@ handle('offscreen', {
     }
   },
 });
+
+startVault();
