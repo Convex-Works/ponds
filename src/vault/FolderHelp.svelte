@@ -13,5 +13,5 @@
       {#each help.steps ?? [] as step (step)}<li>{step}</li>{/each}
     </ol>
   {/if}
-  <p class="mt-3 text-[13px]">{help.detail}</p>
+  {#if help.detail}<p class="mt-3 text-[13px]">{help.detail}</p>{/if}
 </div>

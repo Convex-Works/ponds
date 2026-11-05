@@ -40,7 +40,7 @@
     onkeydown={onKeydown}
     onfocus={() => (focused = true)}
     onblur={() => (focused = false)}
-    placeholder="Search …"
+    placeholder="Search…"
     autocomplete="off"
     spellcheck="false"
     class="search h-8 w-full rounded-card border border-transparent bg-surface pr-8 pl-3 text-sm text-ink placeholder:text-faint focus:border-rule focus:bg-canvas focus-visible:outline-none"

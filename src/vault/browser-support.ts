@@ -40,7 +40,7 @@ export interface FolderEnvironment {
 }
 export interface FolderHelp {
   message: string;
-  detail: string;
+  detail?: string;
   settingsUrl?: string;
   steps?: string[];
 }
@@ -62,28 +62,27 @@ export function folderAccessHelp(browser: BrowserName, environment: FolderEnviro
   };
   if (environment.mobile) return {
     message: 'Mobile browsers don’t let extensions open folders.',
-    detail: 'Ponds keeps your library in a folder on your computer. Use it in a desktop browser with folder access, such as Chrome or Edge.',
+    detail: 'Use Ponds in a desktop browser such as Chrome or Edge.',
   };
   if (browser === 'Brave') return {
-    message: 'Folder access is turned off or unavailable in Brave.',
+    message: 'Brave turns off folder access by default.',
     settingsUrl: 'brave://flags/#file-system-access-api',
     steps: ['Set File System Access API to Enabled and relaunch Brave.', 'Return to Ponds and choose your library folder.'],
-    detail: 'Ponds cannot enable this browser feature itself.',
   };
   if (browser === 'Firefox' || browser === 'Safari') return {
     message: `${browser} doesn’t let extensions open folders.`,
-    detail: 'Ponds keeps your library in a folder on your computer, which needs a browser with folder access, such as Chrome or Edge.',
+    detail: 'Ponds needs a browser that can, such as Chrome or Edge.',
   };
   if (browser === 'Chrome' || browser === 'Edge') return {
-    message: `Folder access is turned off or unavailable in ${browser}.`,
-    detail: `Update ${browser}, then reopen Ponds Settings. If your browser is managed by an organization, ask your administrator whether file access is restricted.`,
+    message: `Folder access isn’t available in ${browser}.`,
+    detail: `Update ${browser}, then reopen Ponds Settings. If your organization manages this browser, ask your administrator about file access.`,
   };
   if (browser === 'Opera' || browser === 'Vivaldi') return {
-    message: `Folder access is unavailable in ${browser}.`,
-    detail: `Update ${browser} and reopen Ponds Settings. If folder access remains unavailable, use a desktop browser with folder access, such as Chrome or Edge.`,
+    message: `Folder access isn’t available in ${browser}.`,
+    detail: `Update ${browser} and reopen Ponds Settings. If that doesn’t help, use Chrome or Edge.`,
   };
   return {
-    message: 'Folder access is turned off or unavailable in this browser.',
-    detail: 'Use a desktop browser with folder access enabled, such as Chrome or Edge. Ponds cannot enable this browser feature itself.',
+    message: 'Folder access isn’t available in this browser.',
+    detail: 'Use a desktop browser such as Chrome or Edge.',
   };
 }

@@ -76,7 +76,7 @@
       <div class="text-center">
         {#if images > 0}
           <p class="text-lg text-ink">Drop to add {formatCount(images, 'image', 'images')}</p>
-          <p class="mt-2 text-xs text-muted">They’re copied into your library folder and indexed in the background.</p>
+          <p class="mt-2 text-xs text-muted">Copied into your library folder.</p>
         {:else}
           <p class="text-lg text-ink">Only images can be added</p>
           <p class="mt-2 text-xs text-muted">{SUPPORTED_FORMATS}</p>

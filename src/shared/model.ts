@@ -38,7 +38,7 @@ export const MODEL_PATH_TEMPLATE = '{model}/resolve/{revision}/';
  * | q4f16   | 157 MB  |  98 MB  | ~255 MB | 0.975 (text 0.988)   |
  *
  * fp16 is the default: practically lossless, and the ~900 MB download
- * matches what onboarding promises ("≥ 700 MB"). It needs the adapter's
+ * matches what onboarding promises ("up to 900 MB"). It needs the adapter's
  * `shader-f16` feature. Without it we use q4: q8 relies on integer
  * MatMul ops that the WebGPU execution provider does not run well, and fp32
  * would be a 1.7 GB download. Note: the model card warns against *PyTorch*

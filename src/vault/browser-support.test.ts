@@ -59,7 +59,7 @@ describe('folder setup availability and help', () => {
   it.each(browsers)('shows actionable help instead of setup when the API is missing in %s', (browser) => {
     const help = folderAccessHelp(browser, {});
     expect(help?.message).toBeTruthy();
-    expect(help?.detail).toBeTruthy();
+    expect(help?.detail ?? help?.steps).toBeTruthy();
     if (browser !== 'Brave') expect(JSON.stringify(help)).not.toContain('brave://');
   });
 
@@ -79,7 +79,7 @@ describe('folder setup availability and help', () => {
 
   it.each(['Firefox', 'Safari'] as const)('explains the unavailable feature in %s without suggesting an invented setting', (browser) => {
     expect(folderAccessHelp(browser, {})?.message).toContain(`${browser} doesn’t let extensions open folders`);
-    expect(folderAccessHelp(browser, {})?.detail).toContain('library in a folder');
+    expect(folderAccessHelp(browser, {})?.detail).toContain('Chrome or Edge');
     expect(folderAccessHelp(browser, {})?.settingsUrl).toBeUndefined();
   });
 

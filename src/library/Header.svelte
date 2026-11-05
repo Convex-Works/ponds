@@ -40,7 +40,7 @@
           {:else if progress.phase === 'scanning'}
             Reading {formatNumber(progress.done)} of {formatCount(progress.total, 'image', 'images')}
           {:else}
-            Indexing {formatNumber(progress.done)} of {formatNumber(progress.total)}
+            Updating search, {formatNumber(progress.done)} of {formatNumber(progress.total)}
           {/if}
         </span>
       {:else if library.loaded && library.clips.length}
@@ -52,7 +52,7 @@
   {#if shown && progress}
     <!-- Over the header's bottom border. -->
     <div class="absolute inset-x-0 -bottom-px">
-      <ProgressBar value={percent} label={progress.phase === 'scanning' ? 'Reading images' : 'Indexing'} thickness={1} />
+      <ProgressBar value={percent} label={progress.phase === 'scanning' ? 'Reading images' : 'Updating search'} thickness={1} />
     </div>
   {/if}
 </header>

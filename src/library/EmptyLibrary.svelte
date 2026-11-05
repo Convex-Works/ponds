@@ -36,22 +36,19 @@
   <h1 id="empty-heading" class="text-lg text-ink">Nothing clipped yet</h1>
   <div class="mt-4 space-y-3 text-sm leading-relaxed text-muted">
     {#if keys.length}
-      <p>
-        On any page, press <kbd class="font-sans text-ink">{spoken}</kbd> and point at what you want to keep: an image,
-        a button, a paragraph, a whole section. Click it, add a note if you like, and press Enter. It shows up here.
-      </p>
+      <p>On any page, press <kbd class="font-sans text-ink">{spoken}</kbd> and click what you want to keep. It shows up here.</p>
     {:else}
       <p>
-        The shortcut for clipping isn’t set.
+        No clipping shortcut is set.
         <a href="chrome://extensions/shortcuts" onclick={openShortcuts} class="text-ink underline underline-offset-4"
           >Choose one in Chrome’s shortcut settings</a
-        >, then press it on any page and point at what you want to keep.
+        >, then press it on any page and click what you want to keep.
       </p>
     {/if}
-    <p>To keep the whole visible page, click Ponds in the toolbar and choose Clip page.</p>
+    <p>To clip everything on screen, use the Ponds button in your toolbar.</p>
     <p>
-      You can also drop image files anywhere on this page, or put images into {folder ? `“${folder}”` : 'your library folder'}
-      in {mac ? 'Finder' : 'File Explorer'}. Any image in the folder shows up here.
+      You can also drop images here, or add them to {folder ? `“${folder}”` : 'your library folder'} in
+      {mac ? 'Finder' : 'File Explorer'}.
     </p>
   </div>
 </section>

@@ -38,7 +38,7 @@ export async function encodeWebp(bitmap: ImageBitmap, region?: Rect): Promise<Bl
 /** Turns a failed capture into something to show the user. */
 export function captureErrorMessage(error: unknown): string {
   const message = String((error as Error)?.message ?? error);
-  if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(message)) return 'Too many captures at once. Try again in a moment.';
+  if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(message)) return 'Too many clips at once. Try again in a moment.';
   if (/permission|activeTab|<all_urls>|Cannot access/i.test(message)) {
     return 'Ponds lost access to this tab. Press the shortcut again to retry.';
   }
