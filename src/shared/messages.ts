@@ -3,6 +3,7 @@
 //
 //   selector (page) ──capture/save──────────────► background ──► outbox (IndexedDB)
 //   popup ──capture/start, capture/page, page/extract──► background
+//   x-watch (x.com) ──x/bookmarked, x/page, x/tick──► background
 //   background, pages ──vault/*, clip/*, model/*, embed/query──► offscreen
 //   background, offscreen ──event/*──► library, onboarding, options, popup
 //
@@ -11,6 +12,7 @@
 // in the outbox and asks the offscreen document to write them.
 
 import { browser } from 'wxt/browser';
+import type { XPost } from '../x/timeline';
 import type { Anchor, ElementContext, PageExtract, PageMeta, Rect } from './types';
 
 export type ModelState =
@@ -62,6 +64,18 @@ export type IndexingProgress =
   | { phase: 'scanning'; done: number; total: number }
   | { phase: 'embedding'; done: number; total: number }
   | null;
+
+/** A sync of the user's X bookmarks. Lasts until the browser closes. */
+export interface XSync {
+  state: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
+  /** Clips added and clips that couldn't be, so far. */
+  saved: number;
+  failed: number;
+  error?: string;
+  /** While running: the tab it scrolls, and when X last sent a page. */
+  tabId?: number;
+  lastPageAt?: number;
+}
 
 /** What a `clip/update` may change. */
 export interface ClipPatch {
@@ -117,6 +131,15 @@ export interface Requests {
   'library/open': { to: 'background'; clipId?: string; response: void };
   /** Make sure the offscreen document exists. Pages call this before talking to it. */
   'offscreen/ensure': { to: 'background'; response: void };
+  /** A post was bookmarked on X. */
+  'x/bookmarked': { to: 'background'; post: XPost; response: void };
+  /** X sent a page of the bookmarks list. `end`: it's the last. */
+  'x/page': { to: 'background'; posts: XPost[]; end: boolean; error?: string; response: void };
+  /** Whether this tab is scrolling a sync. Answers after the pages already sent are saved. */
+  'x/tick': { to: 'background'; response: boolean };
+  'x/sync/status': { to: 'background'; response: XSync };
+  'x/sync/start': { to: 'background'; response: XSync };
+  'x/sync/stop': { to: 'background'; response: XSync };
 
   // ── answered by offscreen ──
   'vault/status': { to: 'offscreen'; response: VaultStatus };
@@ -146,6 +169,7 @@ export interface Events {
   'event/clips': { ids: string[] };
   'event/vault': { status: VaultStatus };
   'event/indexing': { progress: IndexingProgress };
+  'event/x-sync': { sync: XSync };
 }
 
 export type RequestType = keyof Requests;

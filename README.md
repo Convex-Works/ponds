@@ -28,6 +28,12 @@ Chrome may ask for folder access again after it restarts. Clips you save in
 the meantime are kept in the browser and written to the folder as soon as
 you allow access from the notice in the library or from Settings.
 
+## X bookmarks
+
+Settings can clip posts as you bookmark them on X, or sync all your bookmarks
+(experimental). Either asks for access to x.com when you turn it on; Ponds has
+no site access otherwise. See [docs/SPEC.md](docs/SPEC.md#x-bookmarks).
+
 ## Development
 
 ```sh

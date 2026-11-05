@@ -168,8 +168,11 @@ export interface VaultConfig {
 export interface Settings {
   /** Extra space around a selection when cropping, in CSS pixels. */
   cropPadding: number;
+  /** Clip posts as they are bookmarked on X. Needs access to x.com, asked for when it's turned on. */
+  clipXBookmarks: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   cropPadding: 24,
+  clipXBookmarks: false,
 };

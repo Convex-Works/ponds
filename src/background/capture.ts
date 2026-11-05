@@ -66,7 +66,7 @@ async function activeTab(): Promise<Browser.tabs.Tab | undefined> {
  * Without a vault a capture has nowhere to go, so the way in is onboarding.
  * True when there is one (merely `locked` counts: the outbox holds clips until access is renewed).
  */
-async function vaultOrOnboarding(): Promise<boolean> {
+export async function vaultOrOnboarding(): Promise<boolean> {
   if (await getVaultConfig().catch(() => undefined)) return true;
   await openExtensionPage(ONBOARDING);
   return false;
@@ -94,7 +94,7 @@ type Stored = { ok: true; clip: Clip } | { ok: false; error: string };
 type Draft = Omit<ClipInput, 'image'>;
 
 /** Hashes the image, puts the clip in the outbox, tells open pages and asks the offscreen document to write it. */
-async function queue(draft: Draft, image: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
+export async function queue(draft: Draft, image: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
   const { blob, width, height } = image;
   const clip = buildClip({ ...draft, image: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height } });
   await queueClip({ id: clip.id, clip, image: blob, ...(viewport ? { viewport } : {}), queuedAt: Date.now() });

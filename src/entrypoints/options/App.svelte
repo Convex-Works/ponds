@@ -13,6 +13,7 @@
   import { createModel } from '@/shell/model.svelte';
   import { createVaultStatus } from '@/vault/status.svelte';
   import VaultPanel from '@/vault/VaultPanel.svelte';
+  import XSettings from '@/x/XSettings.svelte';
 
   const PADDING_MAX = 96;
 
@@ -108,6 +109,8 @@
       <Button size="sm" onclick={openShortcutSettings}>Change</Button>
     </div>
   </Section>
+
+  <XSettings />
 
   <Section title="Search">
     <dl class="grid max-w-[440px] grid-cols-[120px_1fr] gap-y-2.5">
