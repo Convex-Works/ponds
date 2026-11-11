@@ -8,7 +8,7 @@
 
 import { browser } from 'wxt/browser';
 import { getVaultConfig, listClips } from '@/shared/db';
-import { emit, handle, type XSync } from '@/shared/messages';
+import { emit, emitToTab, handle, type XClipped, type XSync } from '@/shared/messages';
 import { uuidv7 } from '@/shared/ids';
 import { getSettings, watchSettings } from '@/shared/settings';
 import { renderCard } from '@/x/card';
@@ -21,9 +21,7 @@ import { fetchImage } from './capture/fetch-image';
 const BOOKMARKS = 'https://x.com/i/bookmarks';
 const SCRIPT_IDS = ['x-bridge', 'x-watch'];
 const SYNC_KEY = 'xSync';
-const IDLE: XSync = { state: 'idle', saved: 0, failed: 0 };
-/** X has sent nothing for this long: signed out, rate limited, or the tab isn't in front. */
-const STALL_MS = 60_000;
+const IDLE: XSync = { state: 'idle', read: 0, saved: 0, failed: 0 };
 
 // Handlers overlap, and each reads then writes the sync or the library.
 let tail: Promise<unknown> = Promise.resolve();
@@ -37,7 +35,7 @@ export function setupX(): void {
   handle('background', {
     'x/bookmarked': ({ post }) => serial(() => clipBookmarked(post)),
     'x/page': (page, sender) => serial(() => syncPage(page, sender.tab?.id)),
-    'x/tick': (_, sender) => serial(() => tick(sender.tab?.id)),
+    'x/tick': ({ hidden, stalled }, sender) => serial(() => tick(sender.tab?.id, hidden, stalled)),
     'x/sync/status': () => readSync(),
     'x/sync/start': () => serial(startSync),
     'x/sync/stop': () =>
@@ -84,9 +82,9 @@ async function fetchMedia(url: string) {
 }
 
 /** Saves what's missing from `posts`, and says how many clips were saved and how many couldn't be. */
-async function clipPosts(posts: XPost[]): Promise<{ saved: number; failed: number }> {
+async function clipPosts(posts: XPost[]): Promise<XClipped> {
   const known = new Set((await listClips()).map(clipKey));
-  const result = { saved: 0, failed: 0 };
+  const result: XClipped = { saved: 0, failed: 0 };
   for (const post of posts) {
     const source = postSource(post);
     for (const media of missingClips(post, known)) {
@@ -94,7 +92,7 @@ async function clipPosts(posts: XPost[]): Promise<{ saved: number; failed: numbe
         const image = media ? await fetchMedia(media.url) : await renderCard(post);
         if (!image) throw new Error(`Couldn't fetch ${media?.url}`);
         const now = Date.now();
-        await queue(
+        const clip = await queue(
           {
             id: uuidv7(now),
             kind: media ? 'image' : 'page',
@@ -109,6 +107,7 @@ async function clipPosts(posts: XPost[]): Promise<{ saved: number; failed: numbe
           image,
         );
         result.saved++;
+        result.clipId ??= clip.id;
       } catch (error) {
         console.warn('[ponds] could not clip a post', source.url, error);
         result.failed++;
@@ -118,8 +117,9 @@ async function clipPosts(posts: XPost[]): Promise<{ saved: number; failed: numbe
   return result;
 }
 
-async function clipBookmarked(post: XPost): Promise<void> {
-  if ((await getSettings()).clipXBookmarks && (await getVaultConfig())) await clipPosts([post]);
+async function clipBookmarked(post: XPost | undefined): Promise<XClipped | null> {
+  if (!(await getSettings()).clipXBookmarks) return null;
+  return post && (await getVaultConfig()) ? clipPosts([post]) : { saved: 0, failed: 1 };
 }
 
 // ── Sync ────────────────────────────────────────────────────────────────
@@ -128,9 +128,10 @@ async function readSync(): Promise<XSync> {
   return ((await browser.storage.session.get(SYNC_KEY))[SYNC_KEY] as XSync | undefined) ?? IDLE;
 }
 
-async function writeSync(sync: XSync): Promise<XSync> {
+async function writeSync(sync: XSync, tabId = sync.tabId): Promise<XSync> {
   await browser.storage.session.set({ [SYNC_KEY]: sync });
   emit('event/x-sync', { sync });
+  if (tabId !== undefined) emitToTab(tabId, 'event/x-sync', { sync });
   return sync;
 }
 
@@ -140,18 +141,17 @@ async function startSync(): Promise<XSync> {
   // Known before it navigates, so the first page can't arrive ahead of it. The
   // tab comes to the front: X only loads more of a list when it's on screen.
   const tab = await browser.tabs.create({ url: 'about:blank', active: true });
-  const sync = await writeSync({ ...IDLE, state: 'running', tabId: tab.id, lastPageAt: Date.now() });
+  const sync = await writeSync({ ...IDLE, state: 'running', tabId: tab.id });
   await updateScripts();
   await browser.tabs.update(tab.id!, { url: BOOKMARKS });
   return sync;
 }
 
+// The tab stays, showing how it ended (or what went wrong, like a sign-in).
 async function finish(sync: XSync, state: 'done' | 'stopped' | 'failed', error?: string): Promise<XSync> {
-  const { tabId, lastPageAt: _, ...rest } = sync;
-  const finished = await writeSync({ ...rest, state, ...(error ? { error } : {}) });
+  const { tabId, paused: _, ...rest } = sync;
+  const finished = await writeSync({ ...rest, state, ...(error ? { error } : {}) }, tabId);
   await updateScripts();
-  // A failed sync leaves its tab, which shows what went wrong (a sign-in, say).
-  if (state !== 'failed' && tabId !== undefined) await browser.tabs.remove(tabId).catch(() => {});
   return finished;
 }
 
@@ -163,15 +163,17 @@ async function syncPage(page: { posts: XPost[]; end: boolean; error?: string }, 
     return;
   }
   const { saved, failed } = await clipPosts(page.posts);
-  const next = await writeSync({ ...sync, saved: sync.saved + saved, failed: sync.failed + failed, lastPageAt: Date.now() });
+  const next = await writeSync({ ...sync, read: sync.read + page.posts.length, saved: sync.saved + saved, failed: sync.failed + failed });
   if (page.end) await finish(next, 'done');
 }
 
-/** Asked by each X page as it loads, then every few seconds by the one a sync is scrolling: only that one gets `true`. */
-async function tick(tabId: number | undefined): Promise<boolean> {
+/** Asked by each X page as it loads, then every few seconds by the one a sync is scrolling: only that one gets an answer. */
+async function tick(tabId: number | undefined, hidden: boolean, stalled: boolean): Promise<XSync | null> {
   const sync = await readSync();
-  if (sync.state !== 'running' || sync.tabId !== tabId) return false;
-  if (Date.now() - (sync.lastPageAt ?? 0) < STALL_MS) return true;
-  await finish(sync, 'failed', 'X stopped sending bookmarks. Check you’re signed in and keep the tab in front, then try again.');
-  return false;
+  if (sync.state !== 'running' || sync.tabId !== tabId) return null;
+  if (stalled) {
+    await finish(sync, 'failed', 'X stopped sending bookmarks. Check you’re signed in, then sync again to carry on.');
+    return null;
+  }
+  return hidden === !!sync.paused ? sync : writeSync({ ...sync, paused: hidden });
 }

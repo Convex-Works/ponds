@@ -6,6 +6,7 @@
 //   x-watch (x.com) ──x/bookmarked, x/page, x/tick──► background
 //   background, pages ──vault/*, clip/*, model/*, embed/query──► offscreen
 //   background, offscreen ──event/*──► library, onboarding, options, popup
+//   background ──event/x-sync──► x-watch, in the tab a sync scrolls
 //
 // The offscreen document (created on demand by the background) is the only
 // writer of the vault folder. Everyone else reads it, or queues new clips
@@ -68,13 +69,22 @@ export type IndexingProgress =
 /** A sync of the user's X bookmarks. Lasts until the browser closes. */
 export interface XSync {
   state: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
-  /** Clips added and clips that couldn't be, so far. */
+  /** Posts X has sent, then clips added and clips that couldn't be, so far. */
+  read: number;
   saved: number;
   failed: number;
   error?: string;
-  /** While running: the tab it scrolls, and when X last sent a page. */
+  /** While running: the tab it scrolls, and that it waits for that tab to come back to the front. */
   tabId?: number;
-  lastPageAt?: number;
+  paused?: boolean;
+}
+
+/** What became of one bookmarked post. */
+export interface XClipped {
+  saved: number;
+  failed: number;
+  /** The first clip it added. */
+  clipId?: string;
 }
 
 /** What a `clip/update` may change. */
@@ -131,12 +141,12 @@ export interface Requests {
   'library/open': { to: 'background'; clipId?: string; response: void };
   /** Make sure the offscreen document exists. Pages call this before talking to it. */
   'offscreen/ensure': { to: 'background'; response: void };
-  /** A post was bookmarked on X. */
-  'x/bookmarked': { to: 'background'; post: XPost; response: void };
+  /** A post was bookmarked on X, without `post` if X's page never showed it to Ponds. `null`: clipping these is off. */
+  'x/bookmarked': { to: 'background'; post?: XPost; response: XClipped | null };
   /** X sent a page of the bookmarks list. `end`: it's the last. */
   'x/page': { to: 'background'; posts: XPost[]; end: boolean; error?: string; response: void };
-  /** Whether this tab is scrolling a sync. Answers after the pages already sent are saved. */
-  'x/tick': { to: 'background'; response: boolean };
+  /** The sync this tab is scrolling, if any. Answers after the pages already sent are saved. */
+  'x/tick': { to: 'background'; hidden: boolean; stalled: boolean; response: XSync | null };
   'x/sync/status': { to: 'background'; response: XSync };
   'x/sync/start': { to: 'background'; response: XSync };
   'x/sync/stop': { to: 'background'; response: XSync };
@@ -187,6 +197,11 @@ export async function request<T extends RequestType>(type: T, payload: Payload<T
 /** Broadcasts an event to every open extension page. Never throws when nobody listens. */
 export function emit<T extends keyof Events>(type: T, payload: Events[T]): void {
   browser.runtime.sendMessage({ type, ...payload }).catch(() => {});
+}
+
+/** Sends an event to the scripts in one tab, which a broadcast doesn't reach. Never throws when nobody listens. */
+export function emitToTab<T extends keyof Events>(tabId: number, type: T, payload: Events[T]): void {
+  browser.tabs.sendMessage(tabId, { type, ...payload }).catch(() => {});
 }
 
 type Handlers<To extends 'background' | 'offscreen'> = {
