@@ -32,8 +32,7 @@ export default defineContentScript({
 
     function bookmarked(requestBody: unknown): void {
       const variables = JSON.parse(String(requestBody))?.variables;
-      const post = posts.get(variables?.tweetId ?? variables?.tweet_id);
-      if (post) publish({ type: 'bookmarked', post });
+      publish({ type: 'bookmarked', post: posts.get(variables?.tweetId ?? variables?.tweet_id) });
     }
 
     function timeline(operation: string, status: number, body: unknown): void {

@@ -186,12 +186,13 @@ it never sends a request of its own. `x-watch` passes on what matters.
   bookmark, the post is clipped. Saving a bookmark only sends X the post's id, so
   `x-bridge` remembers the last 2,000 posts it saw. A post it hasn't seen, or one
   bookmarked on another device or in a tab opened before this was turned on, is
-  left for a sync.
+  left for a sync. A toast on X says what came of each bookmark.
 - **Sync X bookmarks** (Settings, experimental): opens X's bookmarks in a new
-  tab and scrolls it every 3 seconds, so X loads each page itself. Bookmarks and
-  saved posts are the same list on X. It ends when X says the list is over, and
-  stops with an explanation on a rate limit, or after 60 seconds without a page.
-  X only loads more of a list on screen, so the tab has to stay in front.
+  tab and scrolls to the end of the list every 3 seconds, so X loads each page
+  itself. Bookmarks and saved posts are the same list on X. A toast in that tab
+  shows progress. It ends when X says the list is over, and stops with an
+  explanation on a rate limit, or after 60 seconds in front without a page. X
+  loads nothing for a tab out of sight, so leaving the tab pauses the sync.
 
 Each picture in a post becomes an `image` clip, fetched at full size. A post
 with no pictures becomes a `page` clip whose image is a card with its text. A

@@ -6,19 +6,12 @@
   import Button from '@/shell/Button.svelte';
   import Section from '@/shell/Section.svelte';
   import { X_ACCESS } from './post';
+  import { syncStatus } from './status';
 
   let clipBookmarks = $state(false);
-  let sync = $state<XSync>({ state: 'idle', saved: 0, failed: 0 });
+  let sync = $state<XSync>({ state: 'idle', read: 0, saved: 0, failed: 0 });
 
-  const clips = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'clip' : 'clips'}`;
-  const summary = $derived.by(() => {
-    const failed = sync.failed ? ` ${clips(sync.failed)} couldn’t be saved.` : '';
-    if (sync.state === 'running') return `Syncing… ${clips(sync.saved)} added.`;
-    if (sync.state === 'done') return `Done. ${clips(sync.saved)} added.${failed}`;
-    if (sync.state === 'stopped') return `Stopped. ${clips(sync.saved)} added.${failed}`;
-    if (sync.state === 'failed') return `${sync.error} ${clips(sync.saved)} added.`;
-    return '';
-  });
+  const status = $derived(syncStatus(sync));
 
   async function applySetting(wanted: boolean) {
     clipBookmarks = wanted && (await browser.permissions.contains(X_ACCESS));
@@ -65,7 +58,7 @@
     {:else}
       <Button size="sm" onclick={startSync}>Sync X bookmarks</Button>
     {/if}
-    {#if summary}<span role="status" class="text-ink">{summary}</span>{/if}
+    {#if sync.state !== 'idle'}<span role="status" class={status.tone === 'danger' ? 'text-danger' : 'text-ink'}>{status.title}. {status.detail}</span>{/if}
   </div>
-  <p class="mt-3 max-w-[52ch]">Clips everything in your X bookmarks. A tab opens and scrolls through them, so keep it in front until it’s done. Posts already in your library are skipped.</p>
+  <p class="mt-3 max-w-[52ch]">Clips everything in your X bookmarks. A tab opens and scrolls through them, and pauses whenever you leave it. Posts already in your library are skipped.</p>
 </Section>
