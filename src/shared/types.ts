@@ -12,8 +12,8 @@ export interface Rect {
 /**
  * - `element`: picked on the page by pointing and clicking
  * - `region`: a rectangle dragged on the page
- * - `page`: the whole visible page, clipped from the popup
- * - `image`: an image saved from a page with "Save Image to Ponds", fetched at full size
+ * - `page`: the whole visible page, clipped from the popup, or a card for an X post with no pictures
+ * - `image`: an image saved from a page with "Save Image to Ponds", or a picture from an X post, fetched at full size
  * - `file`: any other image in the vault (dropped onto the library or added in Finder)
  */
 export type ClipKind = 'element' | 'region' | 'page' | 'image' | 'file';

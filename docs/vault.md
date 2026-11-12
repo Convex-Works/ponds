@@ -3,8 +3,9 @@
 Ponds keeps your library in a folder you choose: the **vault**. The folder is
 the library. Images are ordinary files you can open, rename, move and add in
 Finder or Explorer; everything Ponds knows about a clip sits next to them in
-an open, documented format. The browser only keeps caches that Ponds can
-rebuild from the folder at any time.
+an open, documented format. The browser keeps only caches that Ponds can
+rebuild from the folder, and new clips on their way to it. "Vault" is the
+format's word; people using Ponds see it as their library folder.
 
 This is the same posture as an Obsidian vault:
 
@@ -77,7 +78,7 @@ This is the same posture as an Obsidian vault:
 |---|---|---|
 | `format`, `version` | yes | `"ponds.clip"`, `1`. |
 | `id` | yes | UUIDv7; also the clip folder's name. |
-| `kind` | yes | `element` (picked on a page), `region` (dragged box), `page` (whole visible page), `image` (saved with "Save Image to Ponds"), `file` (any other image in the vault). |
+| `kind` | yes | `element` (picked on a page), `region` (dragged box), `page` (whole visible page, or a card drawn for an X post with no pictures), `image` (saved with "Save Image to Ponds", or a picture from an X post), `file` (any other image in the vault). |
 | `created`, `updated` | yes | ISO 8601 UTC. `updated` changes with any edit to the record. |
 | `image.path` | yes | Vault-relative, `/`-separated path of the image file. |
 | `image.sha256` | yes | Lowercase hex SHA-256 of the image file's bytes. |
@@ -85,7 +86,7 @@ This is the same posture as an Obsidian vault:
 | `note` | yes | The user's note, may be empty. |
 | `source` | no | Page the clip came from: `url`, `title`, `domain`, optional `favicon`, `description`, `author`, `published`, `site`. Absent for `file`. |
 | `imageUrl` | no | `image` only: the original image's URL. |
-| `context` | no | `element`/`region`: what was picked (label, visible text, alt text, nearest headings). |
+| `context` | no | What was picked or saved (label, visible text, alt text, nearest headings). |
 | `anchor` | no | `element`: enough to find the element on the page again. |
 | `capture` | no | `element`/`region`: the image file is `crop`, cut from `viewport.webp` (`viewport` size, image pixels; `dpr` = image pixels per CSS pixel). `selection` is the picked area without padding, or `null`. |
 
@@ -108,12 +109,12 @@ Rules for anyone reading or writing these files, Ponds included:
 - Files are written whole (`createWritable` commits on close). `clip.json` is
   written last, so a record never points at a missing viewport or page text.
 
-### Future additions (not in version 1)
+### Extending the format
 
-Comments will be one file each, `clips/<id>/comments/<uuidv7>.json`, so two
-devices commenting through a sync service never conflict. New per-clip data
-goes in new files or folders inside the clip's folder; existing files keep
-their meaning.
+New per-clip data goes in new files or folders inside the clip's folder, and
+existing files keep their meaning. Data that two devices can add at the same
+time, such as comments, takes one file per entry, so a sync service never has
+to merge two edits of one file.
 
 ## How a record finds its image
 
@@ -132,43 +133,27 @@ never points back and is never modified. Each scan pairs records and files:
 
 Deleting a clip in Ponds moves both its image and its folder to the trash.
 
-Hashing every image of a large folder takes minutes, so a scan doesn't wait
-for it to show what it knows:
+A scan shows what it already knows and hashes the rest in the background
+(`src/vault/scan.ts`). Two things follow for anyone changing files:
 
-- A file's hash is known without reading it when the browser's `files` cache
-  has it at the same size and modified time, or, the first time Ponds sees
-  the file (a folder just chosen, or after a reinstall), when the record at
-  its path gives the same byte size: Ponds then trusts the record's hash. An
-  image edited to exactly the same size while Ponds wasn't watching is
-  missed until it changes again.
-- Everything those hashes settle is shown at once. The other files are
-  hashed in path order, and the library fills in as they are. Until then a
-  record whose file isn't settled yet keeps showing as it was.
-- The rules above decide the same way however the hashes arrive: an edit
-  or a hidden clip waits until every file is hashed, since a file not read
-  yet may hold the record's bytes.
+- A file's hash is trusted without reading it when its size and modified time
+  haven't changed, or, the first time Ponds sees the file, when the record at
+  its path gives the same byte size. An image edited to exactly the same size
+  while Ponds wasn't watching is missed until it changes again.
+- An edit or a hidden clip waits until every file is hashed, since a file not
+  read yet may hold the record's bytes. Until then the record shows as it was.
 
-## What the browser keeps (IndexedDB `ponds-cache`)
+## What the browser keeps
 
-All of it can be deleted; Ponds rebuilds it from the vault.
-
-- `meta`: the vault's directory handle and status.
-- `clips`: a mirror of every live clip, with its page text, for listing and search.
-- `files`: path → size, modified time, SHA-256 and pixel size, so unchanged
-  files aren't hashed again (like git's index).
-- `thumbs`: display copies (WebP, ≤ 2048 px) of large or unusual images, by hash.
-- `vectors`: search vectors per clip with the fingerprint they were computed
-  from (model, image hash, text prompt). A clip is waiting to be indexed when
-  its fingerprint differs.
-- `outbox`: new clips not yet written to the vault. Captures go here first so
-  saving is instant even when folder access has to be renewed; they are
-  written as soon as Ponds can reach the folder.
+IndexedDB `ponds-cache` (`src/shared/db.ts`) holds caches Ponds rebuilds from
+the vault, search vectors among them. The one exception is the outbox: new
+clips not yet written to the vault. Captures go there first so saving is
+instant even when folder access has to be renewed, and they are written as
+soon as Ponds can reach the folder.
 
 ## Watching for changes
 
 The offscreen document scans the vault when it starts, when the library opens,
 when a `FileSystemObserver` reports a change (a hint only; the scan decides),
 and every few minutes. A scan only re-hashes files whose size or modified time
-changed, so it is cheap when nothing did. Only hashing shows progress in the
-library ("Reading 120 of 5,000 images"); a scan with nothing to hash is
-silent.
+changed, so it is cheap when nothing did.
