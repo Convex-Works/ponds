@@ -6,8 +6,6 @@ Ponds is a Chrome extension that clips anything on the web into a private
 visual library. You can search the library by words or by meaning, on your
 own computer.
 
-Created in [T3 Code](https://t3.codes).
-
 ## Install
 
 You need desktop Chrome 124 or later, or another Chromium browser with the
