@@ -50,3 +50,12 @@ the folder in Finder and see them appear, rename one and check its note stays,
 restart Chrome and renew access from the library notice, then open the same
 folder in a separate browser profile. Automated tests cover reconciling,
 scanning, writing and trashing with file-system and IndexedDB test doubles.
+
+## Releasing
+
+Set the version in `package.json`, commit, then push a tag `v<version>`. The
+release workflow checks, tests and builds, and attaches
+`ponds-<version>-chrome.zip` to a Forgejo release of that tag: upload that file
+to the Chrome Web Store. What goes in each dashboard field, and the store
+images, are in [store/](store/listing.md); the privacy policy is
+[PRIVACY.md](PRIVACY.md).
