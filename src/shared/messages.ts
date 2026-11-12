@@ -133,7 +133,7 @@ export interface Requests {
   };
   /** Sets a clip's note (the note panel after "Save Image to Ponds"). Waits for a save still in progress. */
   'clip/note': { to: 'background'; id: string; note: string; response: boolean };
-  /** Clip the whole visible page (popup "Clip page"). */
+  /** Clip the whole visible page (popup "Clip visible page"). */
   'capture/page': { to: 'background'; tabId: number; note: string; response: SaveResult };
   /** Run Defuddle on a tab and return what it found (popup metadata). `null` when the page can't be read. */
   'page/extract': { to: 'background'; tabId: number; response: PageExtract | null };

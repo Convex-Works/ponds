@@ -195,14 +195,3 @@ export function displayUrl(url: string, max = 48): string {
   const keepStart = max - 1 - keepEnd;
   return `${text.slice(0, keepStart)}…${text.slice(text.length - keepEnd)}`;
 }
-
-/** A published date as `12 March 2025` when it parses, else the text as given. */
-export function formatPublished(value: string | undefined, locale?: string): string {
-  if (!value) return '';
-  const trimmed = value.trim();
-  // Only reformat ISO-like dates; free text ("Spring 2024") is kept.
-  if (!/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed;
-  const date = new Date(trimmed.length === 10 ? `${trimmed}T00:00:00` : trimmed);
-  if (Number.isNaN(date.getTime())) return trimmed;
-  return date.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
-}

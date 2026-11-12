@@ -10,7 +10,7 @@
   import ShortcutKeys from '@/shell/ShortcutKeys.svelte';
   import Wordmark from '@/shell/Wordmark.svelte';
   import { getSelectionShortcut } from '@/shell/browser';
-  import { canCaptureUrl, displayUrl, formatPublished, type FormattedShortcut } from '@/shell/format';
+  import { canCaptureUrl, displayUrl, type FormattedShortcut } from '@/shell/format';
   import { createModel } from '@/shell/model.svelte';
 
   interface ActiveTab {
@@ -45,15 +45,6 @@
   const meta = $derived(extract?.meta);
   const title = $derived(meta?.title || tab?.title || '');
   const favicon = $derived(tab?.favicon || meta?.favicon);
-  const rows = $derived(
-    [
-      { label: 'Source', value: tab ? displayUrl(tab.url, 40) : '', title: tab?.url },
-      { label: 'Author', value: meta?.author ?? '' },
-      { label: 'Published', value: formatPublished(meta?.published) },
-      { label: 'Site', value: meta?.site ?? '' },
-      { label: 'Description', value: meta?.description ?? '', clamp: true },
-    ].filter((row) => row.value),
-  );
 
   async function init() {
     void getSelectionShortcut().then((s) => (shortcut = s));
@@ -172,7 +163,6 @@
       <Button variant="primary" size="lg" block class="mt-3" onclick={openOnboarding}>Choose a folder</Button>
     </section>
   {:else}
-    <!-- The page as Ponds sees it -->
     <section class="px-4 pt-4 pb-3" aria-busy={extracting}>
       {#if tab}
         <div class="flex items-start gap-2.5">
@@ -181,9 +171,14 @@
           {:else}
             <span class="mt-[2px] size-4 shrink-0 rounded-[2px] bg-surface"></span>
           {/if}
-          <h1 class="line-clamp-2 text-[14px] leading-[1.35] font-medium text-ink" title={title}>
-            {title || displayUrl(tab.url)}
-          </h1>
+          <div class="min-w-0">
+            <h1 class="line-clamp-2 text-[14px] leading-[1.35] font-medium text-ink" title={title}>
+              {title || displayUrl(tab.url)}
+            </h1>
+            {#if title}
+              <p class="mt-0.5 truncate text-[12px] text-muted" title={tab.url}>{displayUrl(tab.url, 40)}</p>
+            {/if}
+          </div>
         </div>
       {:else if extracting}
         <div class="flex items-center gap-2.5">
@@ -199,22 +194,6 @@
             Extensions can’t run on browser pages, extension stores or PDFs.
           </p>
         </div>
-      {:else if extracting}
-        <dl class="mt-3.5 grid grid-cols-[76px_1fr] gap-y-2 text-[12px]" aria-label="Reading the page">
-          {#each [64, 40, 52, 80] as width, i (i)}
-            <dt><span class="block h-2.5 w-12 bg-surface"></span></dt>
-            <dd><span class="block h-2.5 bg-surface" style:width="{width}%"></span></dd>
-          {/each}
-        </dl>
-      {:else}
-        <dl class="mt-3.5 grid grid-cols-[76px_1fr] gap-x-2 gap-y-1.5 text-[12px] leading-[1.45]">
-          {#each rows as row (row.label)}
-            <dt class="text-faint">{row.label}</dt>
-            <dd class={['min-w-0 text-muted', row.clamp ? 'line-clamp-3' : 'truncate']} title={row.title ?? row.value}>
-              {row.value}
-            </dd>
-          {/each}
-        </dl>
       {/if}
     </section>
 
@@ -255,7 +234,7 @@
             <p class="mt-2 text-[12px] text-danger" role="alert">{clip.message}</p>
           {/if}
           <Button variant="primary" size="lg" block class="mt-2.5" disabled={clip.state === 'saving'} onclick={clipPage}>
-            {clip.state === 'saving' ? 'Saving…' : clip.state === 'error' ? 'Try again' : 'Clip page'}
+            {clip.state === 'saving' ? 'Saving…' : clip.state === 'error' ? 'Try again' : 'Clip visible page'}
           </Button>
         {/if}
       </footer>

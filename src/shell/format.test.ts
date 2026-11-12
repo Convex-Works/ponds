@@ -3,7 +3,6 @@ import {
   canCaptureUrl,
   displayUrl,
   formatBytes,
-  formatPublished,
   formatShortcut,
   percentOf,
   summarizeModel,
@@ -130,17 +129,5 @@ describe('displayUrl', () => {
     expect(out).toContain('…');
     expect(out.startsWith('example.com/')).toBe(true);
     expect(out.endsWith('/end')).toBe(true);
-  });
-});
-
-describe('formatPublished', () => {
-  it('formats ISO dates', () => {
-    expect(formatPublished('2025-03-12', 'en-GB')).toBe('12 March 2025');
-    expect(formatPublished('2025-03-12T10:00:00Z', 'en-GB')).toMatch(/March 2025/);
-  });
-
-  it('keeps free text', () => {
-    expect(formatPublished('Spring 2024')).toBe('Spring 2024');
-    expect(formatPublished(undefined)).toBe('');
   });
 });
