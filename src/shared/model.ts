@@ -16,10 +16,10 @@ export const MODEL_REVISION = 'daa72c51243991dfcaf9f9137d2c573d8f7790c0';
  * with files at `{MODEL_HOST}{MODEL_PATH_TEMPLATE}{file}` (e.g.
  * `onnx/model_fp16.onnx_data`).
  *
- * Release step (see SPEC "Onboarding"): point this at the repo's GitHub
- * Releases. Release assets are flat (no `onnx/` folder), so that move also
- * needs the template changed and the files renamed on upload, or an
- * `env.fetch` that maps paths to asset names.
+ * Release step: point this at the repo's GitHub Releases. Release assets
+ * are flat (no `onnx/` folder), so that move also needs the template changed
+ * and the files renamed on upload, or an `env.fetch` that maps paths to
+ * asset names.
  */
 export const MODEL_HOST = 'https://huggingface.co/';
 export const MODEL_PATH_TEMPLATE = '{model}/resolve/{revision}/';
