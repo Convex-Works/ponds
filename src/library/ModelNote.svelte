@@ -10,9 +10,11 @@
 </script>
 
 {#if status?.state === 'unsupported'}
-  <p class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
-    This browser can’t search by meaning or find similar clips. Search by words still works.
-  </p>
+  {#if library.query.trim()}
+    <p class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
+      These results match your words only. This browser can’t search by meaning.
+    </p>
+  {/if}
 {:else if status?.state === 'downloading'}
   <div class="border-b border-rule px-4 py-2 text-xs text-muted sm:px-8" role="status">
     <span>

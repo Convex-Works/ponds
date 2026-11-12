@@ -265,7 +265,7 @@ async function setNote(id: string, note: string): Promise<boolean> {
   return updateClipFromBackground(id, { note: note.trim() });
 }
 
-/** The popup's "Clip page": the viewport, uncropped, with the page's content. */
+/** The popup's "Clip visible page": the viewport, uncropped, with the page's content. */
 async function savePage(tabId: number, note: string): Promise<SaveResult> {
   if (!(await vaultOrOnboarding())) return { ok: false, error: 'Choose a folder for your library first.' };
   const tab = await browser.tabs.get(tabId);
