@@ -1,0 +1,46 @@
+# A tag `v<version>` builds the zip that goes to the Chrome Web Store and
+# attaches it to a Forgejo release of that tag. Upload that file as it is.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: https://github.com/actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - run: npm install --global pnpm@12.4.1
+      - run: pnpm install --frozen-lockfile
+      - name: Check the tag names the version in package.json
+        run: test "${{ github.ref_name }}" = "v$(node -p 'require("./package.json").version')"
+      - run: pnpm check
+      - run: pnpm test
+      # The build fails on a CDN URL or a second ONNX Runtime WASM (wxt.config.ts).
+      - run: pnpm zip
+      - name: Refuse a bundle with site access
+        run: |
+          node -e 'process.exit("host_permissions" in require("./.output/chrome-mv3/manifest.json") ? 1 : 0)'
+      - name: Attach the bundle to a release
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          zip=$(ls .output/ponds-*-chrome.zip)
+          sum=$(sha256sum "$zip" | cut -d' ' -f1)
+          echo "$(basename "$zip") sha256 $sum"
+          release=$(SUM=$sum node -p 'const { TAG, SUM } = process.env;
+              JSON.stringify({ tag_name: TAG, name: `Ponds ${TAG.slice(1)}`, body: `Chrome Web Store bundle. SHA-256: \`${SUM}\`` })' |
+            curl --fail-with-body --silent --show-error -X POST "$API/releases" \
+              -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' --data-binary @- |
+            node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).id')
+          curl --fail-with-body --silent --show-error -X POST "$API/releases/$release/assets" \
+            -H "Authorization: token $TOKEN" -F "attachment=@$zip" > /dev/null
