@@ -1,6 +1,6 @@
-// The small panel shown after "Save Image to Ponds": it confirms the save
-// and offers an optional note. Plain DOM in a closed shadow root, styled
-// like the selector's composer.
+// The small panel shown after "Save Image to Ponds" and "Save Video to
+// Ponds": it confirms the save and offers an optional note. Plain DOM in a
+// closed shadow root, styled like the selector's composer.
 //
 // - The note field has focus, so typing goes straight in. Enter saves the
 //   note, Esc closes, Shift+Enter adds a line.
@@ -32,14 +32,19 @@ const PANEL_CSS = `
 `;
 
 export interface NotePanel {
+  /** Shows the panel while `clipId` is still being saved (a video downloading); a note can be typed already. */
+  saving(clipId: string): void;
   /** Shows the saved state for `clipId`, or an error. */
   saved(clipId: string): void;
   failed(message: string): void;
   destroy(): void;
 }
 
-/** Puts the panel next to `rect` (the image on screen), or bottom centre when there is none. */
-export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel {
+/**
+ * Puts the panel next to `rect` (the image or video on screen), or bottom
+ * centre when there is none. `warning` is a quiet line shown under the note.
+ */
+export function showNotePanel(rect: Rect | null, media: { kind: 'image' | 'video'; warning?: string }, onGone: () => void): NotePanel {
   const host = document.createElement('ponds-note');
   host.style.cssText = HOST_STYLE;
   const root = host.attachShadow({ mode: 'closed' });
@@ -65,9 +70,12 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
   const keys = el('span', 'keys');
   keys.textContent = '↵ save · esc';
   meta.append(what, keys);
+  const warn = el('div', 'warn');
+  warn.textContent = media.warning ?? '';
+  warn.hidden = !media.warning;
   const err = el('div', 'err');
   err.hidden = true;
-  panel.append(head, note, meta, err);
+  panel.append(head, note, meta, warn, err);
   layer.append(flash, panel);
   root.append(layer);
   panel.hidden = true;
@@ -84,6 +92,8 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
   let gone = false;
   let engaged = false;
   let sending = false;
+  /** A save still running: clicking elsewhere mustn't hide how it ends. */
+  let pending = false;
   let idleTimer = 0;
 
   // Nothing shows until the save answers: the background may still be taking its screenshot.
@@ -114,7 +124,7 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
     if (fromUs(event)) event.stopImmediatePropagation();
   }, capture);
   window.addEventListener('pointerdown', (event) => {
-    if (!fromUs(event)) void finish();
+    if (!fromUs(event) && !pending) void finish();
   }, capture);
   window.addEventListener('pagehide', () => destroy(), capture);
   note.addEventListener('input', () => {
@@ -213,19 +223,35 @@ export function showNotePanel(rect: Rect | null, onGone: () => void): NotePanel 
     onGone();
   }
 
+  /** The first answer shows the panel; a later one only updates it, so typing isn't interrupted. */
+  function reveal(id: string) {
+    const first = clipId === undefined;
+    clipId = id;
+    if (!first) return;
+    flashImage();
+    what.textContent = location.hostname.replace(/^www\./, '') || 'Saved';
+    show();
+  }
+
   return {
+    saving(id) {
+      if (gone) return;
+      title.textContent = `Saving ${media.kind}…`;
+      pending = true;
+      reveal(id);
+    },
     saved(id) {
       if (gone) return;
-      clipId = id;
-      flashImage();
-      what.textContent = location.hostname.replace(/^www\./, '') || 'Saved';
-      show();
+      title.textContent = 'Saved to Ponds';
+      pending = false;
+      reveal(id);
       idle();
     },
     failed(message) {
       if (gone) return;
-      title.textContent = "Couldn't save this image";
-      note.hidden = true;
+      title.textContent = `Couldn't save this ${media.kind}`;
+      pending = false;
+      note.hidden = warn.hidden = true;
       keys.textContent = 'esc';
       what.textContent = '';
       err.textContent = message;

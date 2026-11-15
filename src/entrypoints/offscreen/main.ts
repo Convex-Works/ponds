@@ -1,11 +1,13 @@
 // The offscreen document: the only writer of the vault folder (vault/service.ts),
-// and where EmbeddingGemma 2 runs on WebGPU to index clips. Created on demand
+// where EmbeddingGemma 2 runs on WebGPU to index clips, and where a tab area
+// is recorded (recording/record.ts). Created on demand
 // by the background (see background/offscreen.ts). Only `chrome.runtime` is
 // available here, but IndexedDB and the Cache API work (same extension origin).
 
 import { emit, handle } from '@/shared/messages';
 import { embedQuery, getStatus, onStatus, startLoad } from '@/embedding/model';
 import { kickQueue } from '@/embedding/queue';
+import { startRecording, stopRecording } from '@/recording/record';
 import { deleteClip, kickVault, openVault, startVault, updateClip, vaultStatus } from '@/vault/service';
 
 onStatus((status) => {
@@ -23,6 +25,8 @@ handle('offscreen', {
   'clip/delete': ({ id }) => deleteClip(id),
   'model/status': () => getStatus(),
   'model/load': () => startLoad(),
+  'record/start': (message) => startRecording(message),
+  'record/stop': ({ tabId, save }) => stopRecording(tabId, save),
   'embed/query': async ({ text }) => {
     try {
       return { vector: Array.from(await embedQuery(text)) };

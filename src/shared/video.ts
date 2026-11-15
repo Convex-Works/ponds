@@ -1,11 +1,24 @@
-// Reading video files, the one module that imports Mediabunny: a video's
-// size and length, its poster and frames for the model. Ponds never writes or
-// changes a video here. `probeVideo` only reads the container and works
-// anywhere; `videoPoster` and `videoFrames` decode with WebCodecs, which the
-// background worker doesn't have, so they run in the offscreen document and
-// extension pages.
+// Video files, the one module that imports Mediabunny: a video's size and
+// length, its poster and frames for the model, and the MP4 of a recording.
+// Ponds never changes a video file. `probeVideo` only reads the container and
+// works anywhere; the rest use WebCodecs, which the background worker doesn't
+// have, so they run in the offscreen document and extension pages.
 
-import { BlobSource, CanvasSink, Input, MP4, QTFF, WEBM, type InputVideoTrack } from 'mediabunny';
+import {
+  BlobSource,
+  BufferTarget,
+  CanvasSink,
+  Input,
+  MP4,
+  Mp4OutputFormat,
+  Output,
+  QTFF,
+  QUALITY_HIGH,
+  VideoSample,
+  VideoSampleSource,
+  WEBM,
+  type InputVideoTrack,
+} from 'mediabunny';
 import { DISPLAY_MAX_EDGE, fitWithin } from './media';
 
 /** Frames for the model are scaled down to this: its processor resizes them anyway. */
@@ -83,4 +96,44 @@ export function videoFrames(blob: Blob, count: number): Promise<ImageData[]> {
     if (!frames.length) throw new Error('No frames could be decoded');
     return frames;
   });
+}
+
+export interface Mp4Writer {
+  /** Encodes `frame` at `timestamp` for `duration` (seconds) and closes it. Resolves when the encoder can take the next one. */
+  add(frame: VideoFrame, timestamp: number, duration: number): Promise<void>;
+  /** The finished file. */
+  finish(): Promise<Blob>;
+  cancel(): Promise<void>;
+}
+
+/**
+ * An H.264 MP4 built in memory, its index first so players know its length
+ * and can seek at once. The first frame sets the size; later ones are fitted to it.
+ */
+export function mp4Writer(): Mp4Writer {
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+  const source = new VideoSampleSource({ codec: 'avc', quality: QUALITY_HIGH, sizeChangeBehavior: 'contain' });
+  output.addVideoTrack(source);
+  const started = output.start();
+  return {
+    async add(frame, timestamp, duration) {
+      let sample: VideoSample | undefined;
+      try {
+        sample = new VideoSample(frame, { timestamp, duration });
+        await started;
+        await source.add(sample);
+      } finally {
+        if (sample) sample.close();
+        else frame.close();
+      }
+    },
+    async finish() {
+      await started;
+      await output.finalize();
+      return new Blob([output.target.buffer!], { type: 'video/mp4' });
+    },
+    async cancel() {
+      if (output.state === 'pending' || output.state === 'started') await output.cancel();
+    },
+  };
 }

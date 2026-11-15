@@ -51,6 +51,10 @@ const VIDEO_NAMES: Record<string, string> = { 'video/mp4': 'MP4', 'video/webm': 
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 /** Saving a video longer than this deserves a word first: the file is large and the model sees only a few frames. */
 export const LONG_VIDEO_SECONDS = 10;
+/** Said before such a video is saved: a warning, not a refusal. */
+export const LONG_VIDEO_WARNING = `Over ${LONG_VIDEO_SECONDS} s: a large file, and search sees only a few frames.`;
+/** A recording of a tab stops and saves itself at this length. */
+export const MAX_RECORDING_SECONDS = 60;
 
 export const SUPPORTED_FORMATS = 'PNG, JPEG, GIF, WebP, AVIF, MP4, WebM and MOV';
 

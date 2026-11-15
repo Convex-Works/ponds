@@ -1,26 +1,31 @@
-/** Shortcut, selector injection, screenshots, cropping, page extraction, saving to the outbox. */
+/** Shortcut, selector injection, screenshots, cropping, page extraction, recording, saving to the outbox. */
 
 import { browser } from 'wxt/browser';
-import { getVaultConfig, queueClip } from '@/shared/db';
+import { captureSize } from '@/recording/area';
+import { getClip, getVaultConfig } from '@/shared/db';
 import { uuidv7 } from '@/shared/ids';
-import { emit, handle, type RequestMessage, type SaveResult } from '@/shared/messages';
+import { handle, type RequestMessage, type SaveResult } from '@/shared/messages';
 import { openExtensionPage } from '@/shared/open-page';
 import { getSettings } from '@/shared/settings';
-import { sha256 } from '@/shared/sha256';
 import type { Anchor, Clip, ElementContext, PageExtract, Rect } from '@/shared/types';
-import { kickVault, updateClipFromBackground } from './offscreen';
-import { buildClip, mergeMeta, pageOf, type ClipInput } from './capture/clip';
+import { probeVideo } from '@/shared/video';
+import { kickVault, startRecordingFromBackground, stopRecordingFromBackground, updateClipFromBackground } from './offscreen';
+import { mergeMeta, pageOf } from './capture/clip';
 import { cropBoxes } from './capture/crop';
+import { addToOutbox, type Draft, type QueuedMedia } from './capture/outbox';
 import { canCapture, cantCaptureHere } from './capture/pages';
 import { captureErrorMessage, captureViewport, encodeWebp } from './capture/screenshot';
 import { fetchImage, type FetchedImage } from './capture/fetch-image';
+import { fetchVideo } from './capture/fetch-video';
 
 const SELECTOR = '/content-scripts/selector.js';
 const EXTRACT = '/content-scripts/extract.js';
-const IMAGE_SCRIPT = '/content-scripts/image.js';
+const MEDIA_SCRIPT = '/content-scripts/media.js';
 const SAVE_IMAGE_MENU = 'save-image';
+const SAVE_VIDEO_MENU = 'save-video';
 const LIBRARY = '/library.html';
 const ONBOARDING = '/onboarding.html';
+const OPTIONS = '/options.html';
 
 /** What the selector's `main()` returns (see `src/entrypoints/selector.content.ts`). */
 type SelectorResult = 'started' | 'stopped' | 'unsupported';
@@ -33,12 +38,15 @@ export function setupCapture(): void {
 
   // Menus persist across worker restarts; recreate them when the extension is installed or updated.
   browser.runtime.onInstalled.addListener(() => {
-    void browser.contextMenus.removeAll().then(() =>
-      browser.contextMenus.create({ id: SAVE_IMAGE_MENU, title: 'Save Image to Ponds', contexts: ['image'] }),
-    );
+    void browser.contextMenus.removeAll().then(() => {
+      browser.contextMenus.create({ id: SAVE_IMAGE_MENU, title: 'Save Image to Ponds', contexts: ['image'] });
+      browser.contextMenus.create({ id: SAVE_VIDEO_MENU, title: 'Save Video to Ponds', contexts: ['video'] });
+    });
   });
   browser.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === SAVE_IMAGE_MENU && tab && info.srcUrl) void startImageSave(tab, info.frameId ?? 0, info.srcUrl);
+    if (!tab || !info.srcUrl) return;
+    if (info.menuItemId === SAVE_IMAGE_MENU) void startMediaSave(tab, info.frameId ?? 0, info.srcUrl, 'image');
+    if (info.menuItemId === SAVE_VIDEO_MENU) void startMediaSave(tab, info.frameId ?? 0, info.srcUrl, 'video');
   });
 
   handle('background', {
@@ -48,6 +56,11 @@ export function setupCapture(): void {
     'capture/save': (message, sender) => saveSelection(message, sender),
     'capture/page': ({ tabId, note }) => savePage(tabId, note),
     'capture/image': (message, sender) => saveImage(message, sender),
+    'capture/video': (message, sender) => saveVideo(message, sender),
+    'clip/saving': async ({ id }) =>
+      (await saving.get(id)) ?? ((await getClip(id)) ? { ok: true, id } : { ok: false, error: "Couldn't save. Try again." }),
+    'capture/record': (message, sender) => startRecording(message, sender),
+    'capture/record/stop': ({ save }, sender) => stopRecording(save, sender),
     'clip/note': ({ id, note }) => setNote(id, note),
     'page/extract': async ({ tabId }) => {
       const tab = await browser.tabs.get(tabId);
@@ -90,25 +103,17 @@ async function startSelection(tab: Browser.tabs.Tab): Promise<void> {
 /** A clip in the outbox, or why there isn't one (said to the user). */
 type Stored = { ok: true; clip: Clip } | { ok: false; error: string };
 
-/** Everything but the media file, which `queue` describes. */
-type Draft = Omit<ClipInput, 'media'>;
+/** Puts a clip in the outbox and asks the offscreen document to write it (see capture/outbox.ts). */
+export function queue(draft: Draft, media: QueuedMedia, viewport?: Blob): Promise<Clip> {
+  return addToOutbox(draft, media, kickVault, viewport);
+}
 
-/**
- * Hashes the media, puts the clip in the outbox, tells open pages and asks the
- * offscreen document to write it. A video gives its `duration` in seconds and,
- * when the caller has one, a WebP `poster` (else the offscreen document makes it).
- */
-export async function queue(
-  draft: Draft,
-  media: { blob: Blob; width: number; height: number; duration?: number; poster?: Blob },
-  viewport?: Blob,
-): Promise<Clip> {
-  const { blob, width, height, duration, poster } = media;
-  const clip = buildClip({ ...draft, media: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height, duration } });
-  await queueClip({ id: clip.id, clip, media: blob, ...(poster ? { poster } : {}), ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
-  emit('event/clips', { ids: [clip.id] });
-  void kickVault();
-  return clip;
+/** Saves still running after their request answered (`capture/image`, `capture/video`); notes and `clip/saving` wait for them. */
+const saving = new Map<string, Promise<SaveResult>>();
+
+function keepSaving(id: string, save: Promise<SaveResult>): void {
+  saving.set(id, save);
+  void save.finally(() => saving.delete(id));
 }
 
 async function saveSelection(
@@ -182,25 +187,22 @@ async function storeCrop(id: string, tab: Browser.tabs.Tab, bitmap: ImageBitmap,
 
 // ── Save Image to Ponds ─────────────────────────────────────────────────
 
-/** Saves still being written after `capture/image` answered; a note waits for them. */
-const savingImages = new Map<string, Promise<boolean>>();
-
-/** The menu click grants activeTab: hand the image's URL to the image script in the frame it was clicked in. */
-async function startImageSave(tab: Browser.tabs.Tab, frameId: number, src: string): Promise<void> {
+/** The menu click grants activeTab: hand the URL to the media script in the frame it was clicked in. */
+async function startMediaSave(tab: Browser.tabs.Tab, frameId: number, src: string, kind: 'image' | 'video'): Promise<void> {
   if (tab.id === undefined || !(await vaultOrOnboarding())) return;
   if (!canCapture(tab.url)) return cantCaptureHere(tab.id);
   const target = { tabId: tab.id, frameIds: [frameId] };
   try {
     await browser.scripting.executeScript({
       target,
-      func: (url: string) => {
-        (window as Window & { __pondsImageSrc?: string }).__pondsImageSrc = url;
+      func: (media: { src: string; kind: 'image' | 'video' }) => {
+        (window as Window & { __pondsMedia?: typeof media }).__pondsMedia = media;
       },
-      args: [src],
+      args: [{ src, kind }],
     });
-    await browser.scripting.executeScript({ target, files: [IMAGE_SCRIPT] });
+    await browser.scripting.executeScript({ target, files: [MEDIA_SCRIPT] });
   } catch (error) {
-    console.warn('[ponds] image script injection failed', error);
+    console.warn('[ponds] media script injection failed', error);
     await cantCaptureHere(tab.id);
   }
 }
@@ -240,12 +242,7 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
   };
 
   if (!shot) return finish(await store());
-  const saving = store().then(finish);
-  savingImages.set(
-    id,
-    saving.then((r) => r.ok),
-  );
-  void saving.finally(() => savingImages.delete(id));
+  keepSaving(id, store().then(finish));
   return { ok: true, id };
 }
 
@@ -269,8 +266,109 @@ function storeFetched(id: string, tab: Browser.tabs.Tab, image: FetchedImage, me
 
 /** Sets a note, waiting for the clip if it is still being saved. */
 async function setNote(id: string, note: string): Promise<boolean> {
-  if (savingImages.has(id) && !(await savingImages.get(id))) return false;
+  const pending = saving.get(id);
+  if (pending && !(await pending).ok) return false;
   return updateClipFromBackground(id, { note: note.trim() });
+}
+
+// ── Videos ──────────────────────────────────────────────────────────────
+
+/**
+ * Downloads a video's file and queues it untouched, with a crop of the
+ * screenshot as its poster when the video is in the top frame. Answers once
+ * the screenshot is taken, so the asking script can show itself again.
+ */
+async function saveVideo(message: RequestMessage<'capture/video'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
+  const tab = sender.tab;
+  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
+  const tabId = tab.id;
+  // A screenshot only lines up with the rect in the top frame.
+  const rect = (sender.frameId ?? 0) === 0 ? message.rect : null;
+  const shot = rect ? await captureViewport(tab.windowId).catch(() => null) : null;
+  const id = uuidv7();
+  const store = async (): Promise<SaveResult> => {
+    try {
+      const fetched = await fetchVideo(message.src);
+      if ('error' in fetched) return { ok: false, error: fetched.error };
+      const video = await probeVideo(fetched.blob).catch((error: unknown) => {
+        console.warn('[ponds] video unreadable', message.src, error);
+        return null;
+      });
+      if (!video) return { ok: false, error: "Ponds can't play this video's file." };
+      const boxes = shot && rect ? cropBoxes(rect, message.viewport, shot, 0) : null;
+      const poster = shot && boxes ? await encodeWebp(shot, boxes.crop) : undefined;
+      const clip = await queue(
+        {
+          id,
+          kind: 'video',
+          createdAt: Date.now(),
+          note: message.note,
+          tabTitle: tab.title,
+          source: pageOf(tab),
+          mediaUrl: message.src,
+          context: message.context,
+          anchor: message.anchor,
+        },
+        { blob: fetched.blob, ...video, ...(poster ? { poster } : {}) },
+      );
+      void enrich(tabId, clip);
+      return { ok: true, id };
+    } catch (error) {
+      console.warn('[ponds] saving the video failed', message.src, error);
+      return { ok: false, error: "Couldn't save. Try again." };
+    } finally {
+      shot?.close();
+    }
+  };
+  keepSaving(id, store());
+  return { ok: true, id };
+}
+
+// ── Recording ───────────────────────────────────────────────────────────
+
+/** Starts recording an area of the sender's tab in the offscreen document. Needs the optional `tabCapture` permission. */
+async function startRecording(message: RequestMessage<'capture/record'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
+  const tab = sender.tab;
+  if (tab?.id === undefined) return { ok: false, error: 'No page to record.' };
+  if (!(await browser.permissions.contains({ permissions: ['tabCapture'] }))) {
+    void openExtensionPage(OPTIONS);
+    return { ok: false, error: 'Turn on recording in Ponds settings, then try again.' };
+  }
+  let streamId: string;
+  try {
+    // Allowed because the shortcut invoked Ponds on this tab (activeTab).
+    streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+  } catch (error) {
+    console.warn('[ponds] tab capture refused', error);
+    return { ok: false, error: "Ponds can't record this tab. Press the shortcut again to retry." };
+  }
+  const now = Date.now();
+  return startRecordingFromBackground({
+    streamId,
+    tabId: tab.id,
+    area: message.rect,
+    viewport: message.viewport,
+    size: captureSize(message.viewport, message.dpr),
+    draft: {
+      id: uuidv7(now),
+      kind: 'recording',
+      createdAt: now,
+      note: message.note,
+      tabTitle: tab.title,
+      source: pageOf(tab),
+      context: message.context,
+      anchor: message.anchor,
+    },
+  });
+}
+
+async function stopRecording(save: boolean, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined) return { ok: false, error: 'No page to record.' };
+  const result = await stopRecordingFromBackground(tabId, save);
+  const clip = result.ok ? await getClip(result.id) : undefined;
+  if (clip) void enrich(tabId, clip);
+  return result;
 }
 
 /** The popup's "Clip visible page": the viewport, uncropped, with the page's content. */

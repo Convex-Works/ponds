@@ -4,7 +4,7 @@
 
 import { browser } from 'wxt/browser';
 import { getVaultConfig } from '@/shared/db';
-import { handle, type ClipPatch } from '@/shared/messages';
+import { handle, type ClipPatch, type RequestMessage, type SaveResult } from '@/shared/messages';
 
 const OFFSCREEN_PATH = '/offscreen.html';
 /** Picks up changes the folder watcher missed (or where there is none), and retries the outbox. */
@@ -45,8 +45,9 @@ export async function ensureOffscreen(): Promise<void> {
       url: OFFSCREEN_PATH,
       // No reason fits ML inference or folder access exactly; WORKERS is what Transformers.js
       // extensions use (ONNX Runtime may spawn workers). Chrome never closes the document for it.
-      reasons: ['WORKERS', 'BLOBS'],
-      justification: 'Runs on-device search and saves clips to the library folder the user chose.',
+      // Reasons are fixed at creation, so USER_MEDIA (recording a tab) is always among them.
+      reasons: ['WORKERS', 'BLOBS', 'USER_MEDIA'],
+      justification: 'Runs on-device search, records the tab area the user asked for and saves clips to the library folder the user chose.',
     })
     .catch(async (error: unknown) => {
       // Lost a race with another creator (e.g. after a worker restart).
@@ -92,4 +93,16 @@ export async function kickVault(): Promise<void> {
 export async function updateClipFromBackground(id: string, patch: ClipPatch): Promise<boolean> {
   const result = await sendToOffscreen<boolean | undefined>({ type: 'clip/update', id, patch }, 'update a clip');
   return result.ok && result.value === true;
+}
+
+/** Starts recording in the offscreen document. Never throws. */
+export async function startRecordingFromBackground(message: Omit<RequestMessage<'record/start'>, 'type' | 'to'>): Promise<SaveResult> {
+  const result = await sendToOffscreen<SaveResult | undefined>({ type: 'record/start', ...message }, 'start recording');
+  return (result.ok && result.value) || { ok: false, error: "Couldn't start recording. Try again." };
+}
+
+/** Stops a tab's recording, saving it or not. Never throws. */
+export async function stopRecordingFromBackground(tabId: number, save: boolean): Promise<SaveResult> {
+  const result = await sendToOffscreen<SaveResult | undefined>({ type: 'record/stop', tabId, save }, 'stop recording');
+  return (result.ok && result.value) || { ok: false, error: "Couldn't save the recording." };
 }

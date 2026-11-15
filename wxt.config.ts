@@ -71,6 +71,8 @@ export default defineConfig({
     permissions: ['activeTab', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'favicon', 'contextMenus', 'alarms'],
     // Asked for only when an X feature is turned on (src/background/x.ts); the install shows no site access.
     optional_host_permissions: ['https://x.com/*', 'https://pbs.twimg.com/*'],
+    // Asked for only when recording is turned on in the options page (src/recording/).
+    optional_permissions: ['tabCapture'],
     // End-to-end test builds only: automation can't press the shortcut that grants activeTab.
     ...(process.env.PONDS_E2E ? { host_permissions: ['<all_urls>'] } : {}),
     commands: {

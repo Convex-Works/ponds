@@ -2,9 +2,11 @@
 // (`background` or `offscreen`); events go to every open extension page.
 //
 //   selector (page) ──capture/save──────────────► background ──► outbox (IndexedDB)
+//   selector, media script (page) ──capture/video, capture/record*──► background
 //   popup ──capture/start, capture/page, page/extract──► background
 //   x-watch (x.com) ──x/bookmarked, x/page, x/tick──► background
 //   background, pages ──vault/*, clip/*, model/*, embed/query──► offscreen
+//   background ──record/*──► offscreen, which records the tab and queues the clip
 //   background, offscreen ──event/*──► library, onboarding, options, popup
 //   background ──event/x-sync──► x-watch, in the tab a sync scrolls
 //
@@ -13,6 +15,7 @@
 // in the outbox and asks the offscreen document to write them.
 
 import { browser } from 'wxt/browser';
+import type { Draft } from '../background/capture/outbox';
 import type { XPost } from '../x/timeline';
 import type { Anchor, ElementContext, PageExtract, PageMeta, Rect } from './types';
 
@@ -135,6 +138,42 @@ export interface Requests {
   };
   /** Sets a clip's note (the note panel after "Save Image to Ponds"). Waits for a save still in progress. */
   'clip/note': { to: 'background'; id: string; note: string; response: boolean };
+  /**
+   * Save a page's video file as is ("Save video" in the selector, "Save Video
+   * to Ponds" from the context menu). Answers once the screenshot for its
+   * poster is taken; `clip/saving` then waits for the download.
+   */
+  'capture/video': {
+    to: 'background';
+    /** The video's http(s) URL. */
+    src: string;
+    note: string;
+    /** The video on screen in viewport CSS pixels, or null when it couldn't be found. */
+    rect: Rect | null;
+    viewport: { width: number; height: number };
+    context: ElementContext;
+    anchor?: Anchor;
+    response: SaveResult;
+  };
+  /** How a save that answered early (`capture/video`) ended. */
+  'clip/saving': { to: 'background'; id: string; response: SaveResult };
+  /**
+   * Start recording an area of the sender's tab (Record in the selector).
+   * Sent after the selector has hidden itself. The id is the clip's to be.
+   */
+  'capture/record': {
+    to: 'background';
+    note: string;
+    /** The area in viewport CSS pixels. */
+    rect: Rect;
+    viewport: { width: number; height: number };
+    dpr: number;
+    context: ElementContext;
+    anchor?: Anchor;
+    response: SaveResult;
+  };
+  /** End the sender tab's recording, saving it or not. */
+  'capture/record/stop': { to: 'background'; save: boolean; response: SaveResult };
   /** Clip the whole visible page (popup "Clip visible page"). */
   'capture/page': { to: 'background'; tabId: number; note: string; response: SaveResult };
   /** Run Defuddle on a tab and return what it found (popup metadata). `null` when the page can't be read. */
@@ -172,6 +211,20 @@ export interface Requests {
   'model/status': { to: 'offscreen'; response: ModelStatus };
   /** Embed a text search query into the meaning space. */
   'embed/query': { to: 'offscreen'; text: string; response: { vector: number[] } | { error: string } };
+  /** Record `area` of a tab from a tabCapture stream id; the clip is `draft` once it stops. One recording at a time. */
+  'record/start': {
+    to: 'offscreen';
+    streamId: string;
+    tabId: number;
+    area: Rect;
+    viewport: { width: number; height: number };
+    /** The largest frame to capture, in device pixels. */
+    size: { width: number; height: number };
+    draft: Draft;
+    response: SaveResult;
+  };
+  /** Stops the tab's recording and queues it (`save`) or drops it. */
+  'record/stop': { to: 'offscreen'; tabId: number; save: boolean; response: SaveResult };
 }
 
 /** Events broadcast to every open extension page. No response. */
