@@ -12,7 +12,6 @@ import { browser } from 'wxt/browser';
 import { getVaultConfig, listClips } from '@/shared/db';
 import { emit, emitToTab, handle, type XClipped, type XSync } from '@/shared/messages';
 import { uuidv7 } from '@/shared/ids';
-import { MAX_VIDEO_BYTES, videoTypeOf } from '@/shared/media';
 import { getSettings, watchSettings } from '@/shared/settings';
 import { probeVideo } from '@/shared/video';
 import { renderCard } from '@/x/card';
@@ -20,14 +19,13 @@ import { clipKey, missingClips, postSource, videoFile, X_ACCESS } from '@/x/post
 import type { XMedia, XPost } from '@/x/timeline';
 import { queue, vaultOrOnboarding } from './capture';
 import { fetchImage } from './capture/fetch-image';
+import { fetchVideo } from './capture/fetch-video';
 
 /** X sends this on to wherever bookmarks live now (`/i/history`). */
 const BOOKMARKS = 'https://x.com/i/bookmarks';
 const SCRIPT_IDS = ['x-bridge', 'x-watch'];
 const SYNC_KEY = 'xSync';
 const IDLE: XSync = { state: 'idle', read: 0, saved: 0, failed: 0 };
-/** Long enough for MAX_VIDEO_BYTES on a slow connection. */
-const VIDEO_TIMEOUT_MS = 120_000;
 
 // Handlers overlap, and each reads then writes the sync or the library.
 let tail: Promise<unknown> = Promise.resolve();
@@ -87,30 +85,14 @@ async function fetchMedia(url: string) {
   return (await fetchImage(`${url}?name=orig`)) ?? (await fetchImage(url));
 }
 
-/** The MP4 at `url` as it is. Throws when it can't be fetched, isn't a video or is over MAX_VIDEO_BYTES. */
-async function fetchVideo(url: string): Promise<Blob> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), VIDEO_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    if (Number(response.headers.get('content-length') ?? 0) > MAX_VIDEO_BYTES) throw new Error('Too large');
-    const blob = await response.blob();
-    const type = videoTypeOf({ type: blob.type.startsWith('video/') ? blob.type : '', name: new URL(url).pathname });
-    if (!type || !blob.size || blob.size > MAX_VIDEO_BYTES) throw new Error(`Not a video Ponds takes (${blob.type}, ${blob.size} bytes)`);
-    return blob.type === type ? blob : new Blob([blob], { type });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** A post's video saved whole, with its still as the poster; undefined to save the still instead. */
 async function fetchPostVideo(media: XMedia) {
   const url = media.video && videoFile(media.video);
   if (!url) return;
   try {
-    const [blob, still] = await Promise.all([fetchVideo(url), fetchImage(media.url)]);
-    return { url, blob, ...(await probeVideo(blob)), ...(still ? { poster: still.blob } : {}) };
+    const [fetched, still] = await Promise.all([fetchVideo(url), fetchImage(media.url)]);
+    if ('error' in fetched) throw new Error(fetched.error);
+    return { url, blob: fetched.blob, ...(await probeVideo(fetched.blob)), ...(still ? { poster: still.blob } : {}) };
   } catch (error) {
     console.warn('[ponds] could not fetch a video, saving its still', url, error);
   }

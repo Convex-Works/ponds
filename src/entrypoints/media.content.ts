@@ -43,17 +43,10 @@ export default defineContentScript({
     );
     window.__pondsNotePanel = panel;
 
-    const described = {
-      to: 'background' as const,
-      src,
-      rect,
-      viewport: { width: innerWidth, height: innerHeight },
-      context,
-      ...(element ? { anchor: elementAnchor(element) } : {}),
-    };
+    const described = { to: 'background' as const, src, context, ...(element ? { anchor: elementAnchor(element) } : {}) };
     try {
       if (kind === 'image') {
-        const result = await request('capture/image', described);
+        const result = await request('capture/image', { ...described, rect, viewport: { width: innerWidth, height: innerHeight } });
         if (result?.ok) panel.saved(result.id);
         else panel.failed(result?.error ?? "Couldn't save. Try again.");
         return;

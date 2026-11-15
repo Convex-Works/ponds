@@ -1,8 +1,8 @@
 // Video files, the one module that imports Mediabunny: a video's size and
 // length, its poster and frames for the model, and the MP4 of a recording.
-// Ponds never changes a video file. `probeVideo` only reads the container and
-// works anywhere; the rest use WebCodecs, which the background worker doesn't
-// have, so they run in the offscreen document and extension pages.
+// Ponds never changes a video file. `probeVideo` reads the container and works
+// anywhere; the rest use WebCodecs, which the background worker doesn't have,
+// so they run in the offscreen document and extension pages.
 
 import {
   BlobSource,
@@ -13,7 +13,6 @@ import {
   Mp4OutputFormat,
   Output,
   QTFF,
-  QUALITY_HIGH,
   VideoSample,
   VideoSampleSource,
   WEBM,
@@ -42,13 +41,18 @@ async function span(track: InputVideoTrack): Promise<{ start: number; duration: 
   return { start, duration: (await track.computeDuration()) - start };
 }
 
-/** Display size (rotation applied) and length in seconds. Throws when it isn't a video Ponds can read. */
+/**
+ * Display size (rotation applied) and length in seconds. Throws when it isn't a
+ * video Ponds can read, or, where WebCodecs is there to ask, can't decode (a
+ * clip it couldn't show or index).
+ */
 export function probeVideo(blob: Blob): Promise<{ width: number; height: number; duration: number }> {
   return withTrack(blob, async (track) => {
     const width = await track.getDisplayWidth();
     const height = await track.getDisplayHeight();
     const { duration } = await span(track);
     if (!width || !height || !(duration > 0)) throw new Error('Not a playable video');
+    if (typeof VideoDecoder !== 'undefined' && !(await track.canDecode())) throw new Error(`Can't decode ${await track.getCodec()}`);
     return { width, height, duration };
   });
 }
@@ -98,6 +102,9 @@ export function videoFrames(blob: Blob, count: number): Promise<ImageData[]> {
   });
 }
 
+/** A minute of it stays well under MAX_VIDEO_BYTES (100 MB is ~13 Mbps for 60 s), and it is plenty for page content. */
+const RECORDING_BITRATE = 8_000_000;
+
 export interface Mp4Writer {
   /** Encodes `frame` at `timestamp` for `duration` (seconds) and closes it. Resolves when the encoder can take the next one. */
   add(frame: VideoFrame, timestamp: number, duration: number): Promise<void>;
@@ -112,7 +119,7 @@ export interface Mp4Writer {
  */
 export function mp4Writer(): Mp4Writer {
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
-  const source = new VideoSampleSource({ codec: 'avc', quality: QUALITY_HIGH, sizeChangeBehavior: 'contain' });
+  const source = new VideoSampleSource({ codec: 'avc', bitrate: RECORDING_BITRATE, sizeChangeBehavior: 'contain' });
   output.addVideoTrack(source);
   const started = output.start();
   return {

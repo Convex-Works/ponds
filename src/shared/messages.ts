@@ -148,9 +148,6 @@ export interface Requests {
     /** The video's http(s) URL. */
     src: string;
     note: string;
-    /** The video on screen in viewport CSS pixels, or null when it couldn't be found. */
-    rect: Rect | null;
-    viewport: { width: number; height: number };
     context: ElementContext;
     anchor?: Anchor;
     response: SaveResult;
@@ -235,6 +232,8 @@ export interface Events {
   'event/vault': { status: VaultStatus };
   'event/indexing': { progress: IndexingProgress };
   'event/x-sync': { sync: XSync };
+  /** A recording ended on its own (the tab closed, or Chrome's "Stop sharing"). The background passes it to the tab. */
+  'event/recording-ended': { tabId: number; result: SaveResult };
 }
 
 export type RequestType = keyof Requests;

@@ -4,7 +4,7 @@ import { browser } from 'wxt/browser';
 import { captureSize } from '@/recording/area';
 import { getClip, getVaultConfig } from '@/shared/db';
 import { uuidv7 } from '@/shared/ids';
-import { handle, type RequestMessage, type SaveResult } from '@/shared/messages';
+import { emitToTab, handle, on, type RequestMessage, type SaveResult } from '@/shared/messages';
 import { openExtensionPage } from '@/shared/open-page';
 import { getSettings } from '@/shared/settings';
 import type { Anchor, Clip, ElementContext, PageExtract, Rect } from '@/shared/types';
@@ -67,6 +67,12 @@ export function setupCapture(): void {
       return canCapture(tab.url) ? extract(tabId) : null;
     },
     'library/open': ({ clipId }) => openLibrary(clipId),
+  });
+
+  // Only tabs.sendMessage reaches the selector, so the offscreen document's news goes through here.
+  on('event/recording-ended', (event) => {
+    emitToTab(event.tabId, 'event/recording-ended', event);
+    if (event.result.ok) void finishRecorded(event.tabId, event.result.id);
   });
 }
 
@@ -274,17 +280,17 @@ async function setNote(id: string, note: string): Promise<boolean> {
 // ── Videos ──────────────────────────────────────────────────────────────
 
 /**
- * Downloads a video's file and queues it untouched, with a crop of the
- * screenshot as its poster when the video is in the top frame. Answers once
- * the screenshot is taken, so the asking script can show itself again.
+ * Downloads a video's file and queues it untouched. Answers at once, so the
+ * asking script can show itself again; `clip/saving` waits for the download.
+ * The poster is made from the file when it is written (a screenshot of the
+ * player would keep its controls and bars).
  */
 async function saveVideo(message: RequestMessage<'capture/video'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
   const tab = sender.tab;
-  if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
+  if (tab?.id === undefined) return { ok: false, error: 'No page to clip.' };
   const tabId = tab.id;
-  // A screenshot only lines up with the rect in the top frame.
-  const rect = (sender.frameId ?? 0) === 0 ? message.rect : null;
-  const shot = rect ? await captureViewport(tab.windowId).catch(() => null) : null;
+  // The page as it is now, not after a long download.
+  const extracting = extract(tabId);
   const id = uuidv7();
   const store = async (): Promise<SaveResult> => {
     try {
@@ -295,8 +301,6 @@ async function saveVideo(message: RequestMessage<'capture/video'>, sender: Brows
         return null;
       });
       if (!video) return { ok: false, error: "Ponds can't play this video's file." };
-      const boxes = shot && rect ? cropBoxes(rect, message.viewport, shot, 0) : null;
-      const poster = shot && boxes ? await encodeWebp(shot, boxes.crop) : undefined;
       const clip = await queue(
         {
           id,
@@ -309,15 +313,13 @@ async function saveVideo(message: RequestMessage<'capture/video'>, sender: Brows
           context: message.context,
           anchor: message.anchor,
         },
-        { blob: fetched.blob, ...video, ...(poster ? { poster } : {}) },
+        { blob: fetched.blob, ...video },
       );
-      void enrich(tabId, clip);
+      void enrich(tabId, clip, extracting);
       return { ok: true, id };
     } catch (error) {
       console.warn('[ponds] saving the video failed', message.src, error);
       return { ok: false, error: "Couldn't save. Try again." };
-    } finally {
-      shot?.close();
     }
   };
   keepSaving(id, store());
@@ -343,6 +345,7 @@ async function startRecording(message: RequestMessage<'capture/record'>, sender:
     return { ok: false, error: "Ponds can't record this tab. Press the shortcut again to retry." };
   }
   const now = Date.now();
+  recordedPages.set(tab.id, extract(tab.id));
   return startRecordingFromBackground({
     streamId,
     tabId: tab.id,
@@ -366,9 +369,19 @@ async function stopRecording(save: boolean, sender: Browser.runtime.MessageSende
   const tabId = sender.tab?.id;
   if (tabId === undefined) return { ok: false, error: 'No page to record.' };
   const result = await stopRecordingFromBackground(tabId, save);
-  const clip = result.ok ? await getClip(result.id) : undefined;
-  if (clip) void enrich(tabId, clip);
+  if (result.ok) await finishRecorded(tabId, result.id);
+  else recordedPages.delete(tabId);
   return result;
+}
+
+/** The page as it was when each tab's recording started. Lost if the worker restarts meanwhile; then it is read at the end. */
+const recordedPages = new Map<number, Promise<PageExtract | null>>();
+
+async function finishRecorded(tabId: number, id: string): Promise<void> {
+  const extracting = recordedPages.get(tabId);
+  recordedPages.delete(tabId);
+  const clip = await getClip(id);
+  if (clip) void enrich(tabId, clip, extracting);
 }
 
 /** The popup's "Clip visible page": the viewport, uncropped, with the page's content. */
@@ -419,9 +432,9 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
  * After a clip is queued: adds the page's metadata and content. The file
  * keeps the name it got from the tab title.
  */
-async function enrich(tabId: number, clip: Clip): Promise<void> {
+async function enrich(tabId: number, clip: Clip, extracting = extract(tabId)): Promise<void> {
   try {
-    const extracted = await extract(tabId);
+    const extracted = await extracting;
     if (!extracted || !clip.source) return;
     await updateClipFromBackground(clip.id, { source: mergeMeta(clip.source, extracted.meta), content: extracted.content });
   } catch (error) {

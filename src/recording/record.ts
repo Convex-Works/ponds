@@ -5,8 +5,8 @@
 // Every VideoFrame is closed as soon as it has been used.
 
 import { addToOutbox } from '@/background/capture/outbox';
-import type { RequestMessage, SaveResult } from '@/shared/messages';
-import { DISPLAY_MAX_EDGE, MAX_RECORDING_SECONDS, fitWithin } from '@/shared/media';
+import { emit, type RequestMessage, type SaveResult } from '@/shared/messages';
+import { DISPLAY_MAX_EDGE, MAX_RECORDING_SECONDS, MAX_VIDEO_BYTES, fitWithin } from '@/shared/media';
 import { mp4Writer } from '@/shared/video';
 import { kickVault } from '@/vault/service';
 import { frameCrop } from './area';
@@ -57,8 +57,17 @@ function record(track: MediaStreamTrack, { tabId, area, viewport, draft }: Reque
   let stop: (save: boolean) => void = () => {};
   const stopped = new Promise<boolean>((resolve) => (stop = resolve));
   const safety = setTimeout(() => stop(true), SAFETY_MS);
-  // The tab closed, or sharing was stopped from Chrome's own bar: keep what there is.
-  track.addEventListener('ended', () => stop(true), { once: true });
+  // The tab closed, or sharing was stopped from Chrome's own bar: keep what there
+  // is, and tell the selector, which still shows a recording. (`stop()` on our
+  // side doesn't fire `ended`.)
+  track.addEventListener(
+    'ended',
+    () => {
+      stop(true);
+      void result.then((outcome) => emit('event/recording-ended', { tabId, result: outcome }));
+    },
+    { once: true },
+  );
 
   const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
   const writer = mp4Writer();
@@ -114,6 +123,8 @@ function record(track: MediaStreamTrack, { tabId, area, viewport, draft }: Reque
       await writer.add(last.frame, last.time, lasted);
       const blob = await writer.finish();
       written = true;
+      // A scan would skip it, so it would vanish from the library.
+      if (blob.size > MAX_VIDEO_BYTES) return { ok: false, error: 'The recording is over 100 MB. Record a smaller area or a shorter moment.' };
       const image = await poster;
       const clip = await addToOutbox(draft, { blob, ...size, duration: last.time + lasted, ...(image ? { poster: image } : {}) }, kickVault);
       return { ok: true, id: clip.id };

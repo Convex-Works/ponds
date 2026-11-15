@@ -10,7 +10,7 @@
 // reaching the page while selection mode is on.
 
 import { LONG_VIDEO_SECONDS, LONG_VIDEO_WARNING, MAX_RECORDING_SECONDS } from '@/shared/media';
-import { request, type SaveResult } from '@/shared/messages';
+import { on as onEvent, request, type SaveResult } from '@/shared/messages';
 import type { Anchor, ElementContext, Rect } from '@/shared/types';
 import { elementAnchor, elementContext, regionContext, videoFile } from './context';
 import { barSpot, clock } from './recording';
@@ -416,19 +416,17 @@ export function startSelector(onGone: () => void): Selector {
     showError(result.error);
   }
 
-  /** Downloads the video's file: the screenshot for its poster first, hidden, then the download with the composer showing. */
+  /** Downloads the video's file, with the composer showing until it is saved. */
   async function saveVideo() {
     if (mode !== 'composing' || !file) return;
     const target = describe();
     if (!target) return;
-    const { src, video } = file;
+    const { src } = file;
     const started = await whileHidden(() =>
       request('capture/video', {
         to: 'background',
         src,
         note: note.value,
-        rect: elementBox(video),
-        viewport: { width: innerWidth, height: innerHeight },
         context: target.context,
         ...(target.anchor ? { anchor: target.anchor } : {}),
       }),
@@ -474,7 +472,8 @@ export function startSelector(onGone: () => void): Selector {
     }
     if (!result.ok) return showError(result.error);
 
-    // The page is the user's again while recording: only Enter, Esc and the bar are ours.
+    // The page is the user's again while recording, Enter and Esc included (they
+    // may be what is being recorded): only ⌥↵, ⌥Esc and the bar are ours.
     mode = 'recording';
     controller.abort();
     pageSheet?.();
@@ -482,13 +481,14 @@ export function startSelector(onGone: () => void): Selector {
     const listeners = new AbortController();
     const options = { capture: true, signal: listeners.signal };
     window.addEventListener('keydown', (event) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
       if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      altUsed = true;
       stop(event);
       void finishRecording(event.key === 'Enter');
     }, options);
     window.addEventListener('keyup', (event) => {
-      if (event.key === 'Enter' || (event.key === 'Alt' && altUsed)) {
+      if (event.key === 'Alt' && altUsed) {
         altUsed = false;
         stop(event);
       }
@@ -501,9 +501,22 @@ export function startSelector(onGone: () => void): Selector {
     stopButton.type = 'button';
     stopButton.textContent = 'Stop';
     stopButton.addEventListener('click', () => void finishRecording(true));
+    const discardButton = document.createElement('button');
+    discardButton.type = 'button';
+    discardButton.textContent = 'Discard';
+    discardButton.addEventListener('click', () => void finishRecording(false));
+    // Chrome ended the share (its "Stop sharing", or the tab is going): the recording kept what it had.
+    const offEnded = onEvent('event/recording-ended', ({ result }) => {
+      if (!recording || recording.stopping) return;
+      recording.stopping = true;
+      clearInterval(recording.timer);
+      recording.listeners.abort();
+      showRecorded(result);
+    });
+    listeners.signal.addEventListener('abort', offEnded);
     const long = text('span', `Over ${LONG_VIDEO_SECONDS} s — keep clips short`);
     long.hidden = true;
-    bar.replaceChildren(time, stopButton, text('span', '↵ save · esc discard'), long);
+    bar.replaceChildren(time, stopButton, discardButton, text('span', '⌥↵ save · ⌥esc discard'), long);
     bar.classList.add('rec');
     const startedAt = performance.now();
     const tick = () => {
@@ -517,7 +530,7 @@ export function startSelector(onGone: () => void): Selector {
     tick();
   }
 
-  /** Enter, Stop, the shortcut again or the time limit save; Esc discards. */
+  /** ⌥↵, Stop, the shortcut again or the time limit save; ⌥Esc and Discard discard. */
   async function finishRecording(save: boolean) {
     if (!recording || recording.stopping) return;
     recording.stopping = true;
@@ -530,7 +543,10 @@ export function startSelector(onGone: () => void): Selector {
     box.hidden = true;
     bar.replaceChildren(text('b', 'Saving…'));
     draw();
-    const result = await ask(() => request('capture/record/stop', { to: 'background', save: true }));
+    showRecorded(await ask(() => request('capture/record/stop', { to: 'background', save: true })));
+  }
+
+  function showRecorded(result: SaveResult) {
     if (gone) return;
     if (result.ok) return saved(result.id);
     bar.replaceChildren(text('b', result.error));
