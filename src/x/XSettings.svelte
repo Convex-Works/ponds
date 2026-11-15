@@ -52,13 +52,11 @@
     Clip posts when you bookmark them
   </label>
   <p class="mt-3 max-w-[52ch]">Each picture or video in the post becomes a clip, and a post without one becomes a card with its text.</p>
-  {#if clipBookmarks}
-    <label class="mt-4 flex items-center gap-2.5 text-ink">
-      <input type="checkbox" checked={clipVideos} onchange={(e) => setSettings({ clipXVideos: e.currentTarget.checked })} class="accent-ink" />
-      Save videos
-    </label>
-    <p class="mt-3 max-w-[52ch]">Videos up to {MAX_VIDEO_BYTES / 1024 / 1024} MB are saved whole, from bookmarks and syncs alike. Larger ones are saved as a still.</p>
-  {/if}
+  <label class="mt-4 flex items-center gap-2.5 text-ink">
+    <input type="checkbox" checked={clipVideos} onchange={(e) => setSettings({ clipXVideos: e.currentTarget.checked })} class="accent-ink" />
+    Save videos
+  </label>
+  <p class="mt-3 max-w-[52ch]">Videos up to {MAX_VIDEO_BYTES / 1024 / 1024} MB are saved whole, from bookmarks and syncs alike. Larger ones are saved as a still.</p>
   <p class="mt-3 max-w-[52ch] text-[13px] text-faint">Ponds will ask to read x.com. Reload any X tabs you have open.</p>
 </Section>
 
