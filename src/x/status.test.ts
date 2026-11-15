@@ -38,6 +38,11 @@ describe('clippedStatus', () => {
     expect(clippedStatus({ saved: 3, failed: 0 }, 'A tide pool').title).toBe('3 clips added');
   });
 
+  it('says when a saved video is long', () => {
+    expect(clippedStatus({ saved: 1, failed: 0, longestVideo: 10 }, 'A tide pool').detail).toBe('A tide pool');
+    expect(clippedStatus({ saved: 2, failed: 0, longestVideo: 135.4 }, 'A tide pool').detail).toBe('A 2:15 video takes room in your library folder.');
+  });
+
   it('says when part of a post could not be saved', () => {
     expect(clippedStatus({ saved: 1, failed: 1 }, 'A tide pool').detail).toBe('1 clip couldn’t be saved');
   });

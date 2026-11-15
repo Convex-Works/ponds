@@ -85,6 +85,8 @@ export interface XClipped {
   failed: number;
   /** The first clip it added. */
   clipId?: string;
+  /** The longest video it saved, in seconds. */
+  longestVideo?: number;
 }
 
 /** What a `clip/update` may change. */

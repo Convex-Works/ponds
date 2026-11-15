@@ -4,16 +4,20 @@
 // (`X_ACCESS`), and only then do two scripts run there: x-bridge sees X's own
 // traffic in the page, and x-watch passes what matters here. Nothing is ever
 // requested from X; the sync opens the bookmarks page and scrolls it, so the
-// site itself asks for each page.
+// site itself asks for each page. Pictures come from pbs.twimg.com and, with
+// videos on, MP4 files from video.twimg.com, which answers the extension's
+// origin with no site access.
 
 import { browser } from 'wxt/browser';
 import { getVaultConfig, listClips } from '@/shared/db';
 import { emit, emitToTab, handle, type XClipped, type XSync } from '@/shared/messages';
 import { uuidv7 } from '@/shared/ids';
+import { MAX_VIDEO_BYTES, videoTypeOf } from '@/shared/media';
 import { getSettings, watchSettings } from '@/shared/settings';
+import { probeVideo } from '@/shared/video';
 import { renderCard } from '@/x/card';
-import { clipKey, missingClips, postSource, X_ACCESS } from '@/x/post';
-import type { XPost } from '@/x/timeline';
+import { clipKey, missingClips, postSource, videoFile, X_ACCESS } from '@/x/post';
+import type { XMedia, XPost } from '@/x/timeline';
 import { queue, vaultOrOnboarding } from './capture';
 import { fetchImage } from './capture/fetch-image';
 
@@ -22,6 +26,8 @@ const BOOKMARKS = 'https://x.com/i/bookmarks';
 const SCRIPT_IDS = ['x-bridge', 'x-watch'];
 const SYNC_KEY = 'xSync';
 const IDLE: XSync = { state: 'idle', read: 0, saved: 0, failed: 0 };
+/** Long enough for MAX_VIDEO_BYTES on a slow connection. */
+const VIDEO_TIMEOUT_MS = 120_000;
 
 // Handlers overlap, and each reads then writes the sync or the library.
 let tail: Promise<unknown> = Promise.resolve();
@@ -81,33 +87,65 @@ async function fetchMedia(url: string) {
   return (await fetchImage(`${url}?name=orig`)) ?? (await fetchImage(url));
 }
 
+/** The MP4 at `url` as it is. Throws when it can't be fetched, isn't a video or is over MAX_VIDEO_BYTES. */
+async function fetchVideo(url: string): Promise<Blob> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VIDEO_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (Number(response.headers.get('content-length') ?? 0) > MAX_VIDEO_BYTES) throw new Error('Too large');
+    const blob = await response.blob();
+    const type = videoTypeOf({ type: blob.type.startsWith('video/') ? blob.type : '', name: new URL(url).pathname });
+    if (!type || !blob.size || blob.size > MAX_VIDEO_BYTES) throw new Error(`Not a video Ponds takes (${blob.type}, ${blob.size} bytes)`);
+    return blob.type === type ? blob : new Blob([blob], { type });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A post's video saved whole, with its still as the poster; undefined to save the still instead. */
+async function fetchPostVideo(media: XMedia) {
+  const url = media.video && videoFile(media.video);
+  if (!url) return;
+  try {
+    const [blob, still] = await Promise.all([fetchVideo(url), fetchImage(media.url)]);
+    return { url, blob, ...(await probeVideo(blob)), ...(still ? { poster: still.blob } : {}) };
+  } catch (error) {
+    console.warn('[ponds] could not fetch a video, saving its still', url, error);
+  }
+}
+
 /** Saves what's missing from `posts`, and says how many clips were saved and how many couldn't be. */
 async function clipPosts(posts: XPost[]): Promise<XClipped> {
-  const known = new Set((await listClips()).map(clipKey));
+  const [{ clipXVideos }, clips] = await Promise.all([getSettings(), listClips()]);
+  const known = new Set(clips.map(clipKey));
   const result: XClipped = { saved: 0, failed: 0 };
   for (const post of posts) {
     const source = postSource(post);
     for (const media of missingClips(post, known)) {
       try {
-        const image = media ? await fetchMedia(media.url) : await renderCard(post);
-        if (!image) throw new Error(`Couldn't fetch ${media?.url}`);
+        const video = clipXVideos && media ? await fetchPostVideo(media) : undefined;
+        const file = video ?? (media ? await fetchMedia(media.url) : await renderCard(post));
+        if (!file) throw new Error(`Couldn't fetch ${media?.url}`);
         const now = Date.now();
         const clip = await queue(
           {
             id: uuidv7(now),
-            kind: media ? 'image' : 'page',
+            kind: video ? 'video' : media ? 'image' : 'page',
             createdAt: now,
             note: '',
             tabTitle: source.title,
             source,
             content: post.text,
-            ...(media ? { mediaUrl: media.url } : {}),
+            ...(media ? { mediaUrl: video?.url ?? media.url } : {}),
             context: { kind: 'post', label: `post by @${post.handle}`, text: '', headings: [], ...(media?.alt ? { alt: media.alt } : {}) },
           },
-          image,
+          file,
         );
         result.saved++;
         result.clipId ??= clip.id;
+        if (video) result.longestVideo = Math.max(result.longestVideo ?? 0, video.duration);
       } catch (error) {
         console.warn('[ponds] could not clip a post', source.url, error);
         result.failed++;

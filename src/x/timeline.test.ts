@@ -33,6 +33,50 @@ describe('parseTimeline', () => {
     ]);
   });
 
+  it('reads the MP4 files of a video and a GIF, and nothing else', () => {
+    const video = {
+      id_str: '1850000000000000001',
+      media_key: '13_1850000000000000001',
+      media_url_https: 'https://pbs.twimg.com/amplify_video_thumb/1850000000000000001/img/Ab12.jpg',
+      type: 'video',
+      original_info: { width: 1280, height: 720 },
+      video_info: {
+        aspect_ratio: [16, 9],
+        duration_millis: 30033,
+        variants: [
+          { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/amplify_video/1850000000000000001/pl/Ab12.m3u8?tag=16' },
+          { bitrate: 288000, content_type: 'video/mp4', url: 'https://video.twimg.com/amplify_video/1850000000000000001/vid/avc1/480x270/a.mp4?tag=16' },
+          { bitrate: 2176000, content_type: 'video/mp4', url: 'https://video.twimg.com/amplify_video/1850000000000000001/vid/avc1/1280x720/b.mp4?tag=16' },
+          { bitrate: 832000, content_type: 'video/mp4', url: 'https://elsewhere.test/c.mp4' },
+        ],
+      },
+    };
+    const gif = {
+      id_str: '1850000000000000002',
+      media_url_https: 'https://pbs.twimg.com/tweet_video_thumb/GcD3fG.jpg',
+      type: 'animated_gif',
+      original_info: { width: 498, height: 280 },
+      video_info: { aspect_ratio: [249, 140], variants: [{ bitrate: 0, content_type: 'video/mp4', url: 'https://video.twimg.com/tweet_video/GcD3fG.mp4' }] },
+    };
+    const live = { media_url_https: 'https://pbs.twimg.com/media/live.jpg', type: 'video', video_info: { variants: [{ content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/live.m3u8' }] } };
+    const { posts } = parseTimeline(page(entry(tweet('1', { extended_entities: { media: [video, gif, live] } }))));
+    expect(posts[0]!.media).toEqual([
+      {
+        url: video.media_url_https,
+        alt: '',
+        video: {
+          duration: 30.033,
+          variants: [
+            { url: 'https://video.twimg.com/amplify_video/1850000000000000001/vid/avc1/480x270/a.mp4?tag=16', bitrate: 288000 },
+            { url: 'https://video.twimg.com/amplify_video/1850000000000000001/vid/avc1/1280x720/b.mp4?tag=16', bitrate: 2176000 },
+          ],
+        },
+      },
+      { url: gif.media_url_https, alt: '', video: { duration: 0, variants: [{ url: 'https://video.twimg.com/tweet_video/GcD3fG.mp4', bitrate: 0 }] } },
+      { url: live.media_url_https, alt: '' },
+    ]);
+  });
+
   it('keeps a trailing link when the post has no media, and prefers the long form of the text', () => {
     expect(parseTimeline(page(entry(tweet('1', { full_text: 'See https://t.co/abc' })))).posts[0]!.text).toBe('See https://t.co/abc');
     const long = tweet('2', {}, { note_tweet: { note_tweet_results: { result: { text: 'The whole long post' } } } });

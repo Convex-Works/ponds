@@ -10,7 +10,21 @@ export interface XPost {
   /** ISO 8601. */
   published: string;
   /** Photos, and the still of a video or GIF. */
-  media: { url: string; alt: string }[];
+  media: XMedia[];
+}
+
+export interface XMedia {
+  url: string;
+  alt: string;
+  /** A video's or GIF's MP4 files on video.twimg.com. */
+  video?: XVideo;
+}
+
+export interface XVideo {
+  /** Seconds, 0 when X doesn't say (GIFs). */
+  duration: number;
+  /** `bitrate` is 0 when X doesn't say. */
+  variants: { url: string; bitrate: number }[];
 }
 
 export interface XTimeline {
@@ -48,7 +62,13 @@ function parsePost(result: Json | undefined): XPost | undefined {
 
   const list: Json[] = tweet.media_entities2 ?? legacy.extended_entities?.media ?? legacy.entities?.media ?? [];
   const media = list
-    .map((m) => ({ url: String(m.media_url_https ?? ''), alt: String(m.ext_alt_text ?? '') }))
+    .map((m): XMedia => {
+      const variants = ((m.video_info?.variants ?? []) as Json[])
+        .filter((v) => v.content_type === 'video/mp4' && String(v.url).startsWith('https://video.twimg.com/'))
+        .map((v) => ({ url: String(v.url), bitrate: Number(v.bitrate) || 0 }));
+      const still = { url: String(m.media_url_https ?? ''), alt: String(m.ext_alt_text ?? '') };
+      return variants.length ? { ...still, video: { duration: (Number(m.video_info.duration_millis) || 0) / 1000, variants } } : still;
+    })
     .filter((m) => m.url.startsWith('https://pbs.twimg.com/'));
   // X ends the text of a post with media with a link to it, and escapes these three.
   const text = (media.length ? raw.replace(/\s*https:\/\/t\.co\/\w+\s*$/, '') : raw)

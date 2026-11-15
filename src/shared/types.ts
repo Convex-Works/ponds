@@ -181,9 +181,12 @@ export interface Settings {
   cropPadding: number;
   /** Clip posts as they are bookmarked on X. Needs access to x.com, asked for when it's turned on. */
   clipXBookmarks: boolean;
+  /** Bookmarks and syncs save a post's video whole, not its still. Off by default: a sync could fill the folder. */
+  clipXVideos: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   cropPadding: 24,
   clipXBookmarks: false,
+  clipXVideos: false,
 };
