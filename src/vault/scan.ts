@@ -144,7 +144,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   const outbox = await listOutbox();
   const queued = new Set(outbox.map((entry) => entry.id));
   // A queued clip's image may already be in the folder (a write cut short): not a new clip.
-  const reserved = new Set(outbox.map((entry) => entry.clip.image.sha256));
+  const reserved = new Set(outbox.map((entry) => entry.clip.media.sha256));
   const mirror = new Map((await listClips()).map((clip) => [clip.id, clip]));
   const records = new Map<string, ClipRecord>();
   const damaged = new Set<string>();
@@ -166,7 +166,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
 
   const recordAt = new Map<string, ClipRecord>();
   for (const record of [...records.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    if (!recordAt.has(record.image.path)) recordAt.set(record.image.path, record);
+    if (!recordAt.has(record.media.path)) recordAt.set(record.media.path, record);
   }
 
   /** Known images, by path. */
@@ -187,9 +187,9 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
     const record = recordAt.get(path);
     if (cached && cached.size === file.size && cached.lastModified === file.lastModified) {
       know(cached);
-    } else if (!cached && record && record.image.size === file.size) {
+    } else if (!cached && record && record.media.size === file.size) {
       // First sight: trust the record. Bytes edited to the very same size while Ponds wasn't looking would be missed.
-      const { sha256: hash, width, height } = record.image;
+      const { sha256: hash, width, height } = record.media;
       const entry = { path, size: file.size, lastModified: file.lastModified, sha256: hash, width, height };
       learned.push(entry);
       know(entry);
@@ -200,7 +200,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   // An unreadable file can't be hashed: it still holds the record at its path, as it was.
   for (const path of unreadable) {
     const record = recordAt.get(path);
-    if (record) files.push({ path, sha256: record.image.sha256 });
+    if (record) files.push({ path, sha256: record.media.sha256 });
   }
   await putFileEntries(learned);
   await deleteFileEntries([...cache.keys()].filter((path) => !present.has(path)));
@@ -208,7 +208,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   if (shouldStop()) return { changed: [], damaged: 0, stopped: true };
 
   // ── applying what's settled ──
-  let open: RecordRef[] = [...records.values()].map(({ id, image }) => ({ id, path: image.path, sha256: image.sha256 }));
+  let open: RecordRef[] = [...records.values()].map(({ id, media }) => ({ id, path: media.path, sha256: media.sha256 }));
   const live = new Map<string, Clip>();
   const changed = new Set<string>();
 
@@ -258,7 +258,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
 
     for (const id of plan.unchanged) {
       const record = records.get(id)!;
-      claimed.add(record.image.path);
+      claimed.add(record.media.path);
       resolved.add(id);
       await keepAsIs(record);
     }
@@ -266,18 +266,18 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
       claimed.add(path);
       resolved.add(id);
       await rewrite(id, (record) => {
-        record.image = { ...record.image, path };
+        record.media = { ...record.media, path };
       });
     }
     for (const { id } of plan.edited) {
       const record = records.get(id)!;
-      const entry = images.get(record.image.path);
-      claimed.add(record.image.path);
+      const entry = images.get(record.media.path);
+      claimed.add(record.media.path);
       resolved.add(id);
       if (!entry) await keepAsIs(record);
       else {
         await rewrite(id, (clip) => {
-          clip.image = { path: entry.path, sha256: entry.sha256, size: entry.size, width: entry.width, height: entry.height };
+          clip.media = { path: entry.path, sha256: entry.sha256, size: entry.size, width: entry.width, height: entry.height };
         });
       }
     }
@@ -292,7 +292,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
         createdAt: now,
         updatedAt: now,
         note: '',
-        image: { path, sha256: hash, size: entry.size, width: entry.width, height: entry.height },
+        media: { path, sha256: hash, size: entry.size, width: entry.width, height: entry.height },
         content: '',
       };
       await writeRecord(root, clip);
@@ -327,7 +327,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
       if (!isNotFound(error)) {
         unreadable.add(path);
         const record = recordAt.get(path);
-        if (record) files.push({ path, sha256: record.image.sha256 });
+        if (record) files.push({ path, sha256: record.media.sha256 });
       }
     }
     pending.delete(path);
@@ -344,13 +344,13 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   await pruneTrash(root, now);
 
   // ── display copies ──
-  const referenced = new Set([...mirror.values()].map((clip) => clip.image.sha256));
+  const referenced = new Set([...mirror.values()].map((clip) => clip.media.sha256));
   const thumbs = new Set(await thumbHashes());
   await deleteThumbs([...thumbs].filter((hash) => !referenced.has(hash)));
   const thumbed: string[] = [];
   for (const clip of live.values()) {
     if (shouldStop()) break;
-    const { path, sha256: hash, size, width, height } = clip.image;
+    const { path, sha256: hash, size, width, height } = clip.media;
     const type = imageTypeOf({ type: '', name: path });
     const handle = stats.get(path)?.handle;
     if (!type || !handle || thumbs.has(hash) || !mirror.has(clip.id) || !needsDisplayCopy(type, size, width, height)) continue;

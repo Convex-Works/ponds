@@ -34,7 +34,7 @@ export async function flush(root: FileSystemDirectoryHandle, shouldStop: () => b
   const outbox = await listOutbox();
   const queued = new Set(outbox.map((entry) => entry.id));
   /** Image paths other clips' records own: never taken over, even when the bytes match. */
-  const owned = new Set((await listClips()).filter((clip) => !queued.has(clip.id)).map((clip) => clip.image.path));
+  const owned = new Set((await listClips()).filter((clip) => !queued.has(clip.id)).map((clip) => clip.media.path));
   for (const entry of outbox) {
     if (shouldStop()) break;
     const path = await writeQueued(root, entry, owned);
@@ -45,14 +45,14 @@ export async function flush(root: FileSystemDirectoryHandle, shouldStop: () => b
   return written;
 }
 
-/** Writes one queued clip and returns the path its image went to. */
+/** Writes one queued clip and returns the path its file went to. */
 async function writeQueued(root: FileSystemDirectoryHandle, entry: OutboxEntry, owned: ReadonlySet<string>): Promise<string> {
   const { id } = entry;
-  const wanted = validPath(entry.clip.image.path)
-    ? entry.clip.image.path
-    : `${NEW_CLIPS_DIR}/${id}.${EXTENSIONS[entry.image.type] ?? 'png'}`;
-  const { path, existing } = await freePath(root, wanted, entry.image, entry.clip.image.sha256, owned);
-  const file = existing ?? (await writeFile(root, path, entry.image));
+  const wanted = validPath(entry.clip.media.path)
+    ? entry.clip.media.path
+    : `${NEW_CLIPS_DIR}/${id}.${EXTENSIONS[entry.media.type] ?? 'png'}`;
+  const { path, existing } = await freePath(root, wanted, entry.media, entry.clip.media.sha256, owned);
+  const file = existing ?? (await writeFile(root, path, entry.media));
   if (entry.viewport) await writeFile(root, `${clipDir(id)}/${VIEWPORT_FILE}`, entry.viewport);
 
   // The record goes last, so it never points at files that aren't there. If
@@ -60,14 +60,14 @@ async function writeQueued(root: FileSystemDirectoryHandle, entry: OutboxEntry, 
   let clip = entry.clip;
   let final: Clip;
   for (;;) {
-    final = { ...clip, image: { ...clip.image, path } };
+    final = { ...clip, media: { ...clip.media, path } };
     await writePage(root, id, final.content);
     await writeRecord(root, final);
     const latest = (await getOutbox(id))?.clip;
     if (!latest || JSON.stringify(latest) === JSON.stringify(clip)) break;
     clip = latest;
   }
-  const { sha256: hash, width, height } = final.image;
+  const { sha256: hash, width, height } = final.media;
   await putFileEntries([{ path, size: file.size, lastModified: file.lastModified, sha256: hash, width, height }]);
   await completeOutbox(id, final);
   return path;
@@ -82,7 +82,7 @@ async function writeQueued(root: FileSystemDirectoryHandle, entry: OutboxEntry, 
 async function freePath(
   root: FileSystemDirectoryHandle,
   wanted: string,
-  image: Blob,
+  media: Blob,
   hash: string,
   owned: ReadonlySet<string>,
 ): Promise<{ path: string; existing?: File }> {
@@ -98,7 +98,7 @@ async function freePath(
       throw error;
     }
     if (file.size === 0) return { path };
-    if (file.size === image.size && (await sha256(file)) === hash) return { path, existing: file };
+    if (file.size === media.size && (await sha256(file)) === hash) return { path, existing: file };
   }
 }
 
@@ -158,9 +158,9 @@ export async function removeClip(root: FileSystemDirectoryHandle | undefined, id
   if (!root) return false;
 
   const mirrored = await getClip(id);
-  let path = mirrored?.image.path;
+  let path = mirrored?.media.path;
   try {
-    path = (await readRecord(root, id))?.clip.image.path ?? path;
+    path = (await readRecord(root, id))?.clip.media.path ?? path;
   } catch (error) {
     if (!(error instanceof ClipFormatError)) throw error; // an unreadable record still goes to the trash
   }
@@ -171,20 +171,20 @@ export async function removeClip(root: FileSystemDirectoryHandle | undefined, id
   if (!mirrored && !hasFolder) return false;
 
   const trash = `${TRASH_DIR}/${now}-${id}`;
-  let image: string | undefined;
+  let trashed: string | undefined;
   if (path) {
     try {
       await copyFile(root, path, `${trash}/${baseName(path)}`);
-      image = path;
+      trashed = path;
     } catch (error) {
       if (!isNotFound(error)) throw error; // already gone: nothing to keep
     }
   }
   if (hasFolder) await copyDir(root, clipDir(id), `${trash}/clip`);
-  if (image) await removeFile(root, image);
+  if (trashed) await removeFile(root, trashed);
   await removeDir(root, clipDir(id));
   await deleteClips([id]);
-  if (image) await deleteFileEntries([image]);
+  if (trashed) await deleteFileEntries([trashed]);
   emit('event/clips', { ids: [id] });
   return true;
 }
@@ -196,8 +196,8 @@ export async function removeClip(root: FileSystemDirectoryHandle | undefined, id
  */
 async function removePartialWrite(root: FileSystemDirectoryHandle, entry: OutboxEntry): Promise<void> {
   await removeDir(root, clipDir(entry.id));
-  const path = entry.clip.image.path;
-  if (!validPath(path) || (await listClips()).some((clip) => clip.image.path === path)) return;
+  const path = entry.clip.media.path;
+  if (!validPath(path) || (await listClips()).some((clip) => clip.media.path === path)) return;
   let file: File;
   try {
     file = await readFile(root, path);
@@ -205,5 +205,5 @@ async function removePartialWrite(root: FileSystemDirectoryHandle, entry: Outbox
     if (isNotFound(error)) return;
     throw error;
   }
-  if (file.size === entry.image.size && (await sha256(file)) === entry.clip.image.sha256) await removeFile(root, path);
+  if (file.size === entry.media.size && (await sha256(file)) === entry.clip.media.sha256) await removeFile(root, path);
 }

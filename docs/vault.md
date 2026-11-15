@@ -60,10 +60,10 @@ This is the same posture as an Obsidian vault:
   "kind": "element",
   "created": "2026-11-03T10:00:00.000Z",
   "updated": "2026-11-03T10:05:00.000Z",
-  "image": { "path": "Clips/2026-11-03 Pricing – Linear.webp", "sha256": "9f2c…", "size": 183204, "width": 1240, "height": 820 },
+  "media": { "path": "Clips/2026-11-03 Pricing – Linear.webp", "sha256": "9f2c…", "size": 183204, "width": 1240, "height": 820 },
   "note": "Nice pricing toggle",
   "source": { "url": "https://linear.app/pricing", "title": "Pricing – Linear", "domain": "linear.app" },
-  "imageUrl": "https://…/hero.jpg",
+  "mediaUrl": "https://…/hero.jpg",
   "context": { "kind": "button", "label": "…", "text": "…", "alt": "…", "headings": ["…"] },
   "anchor": { "selector": "…", "text": "…", "box": {}, "scroll": {}, "viewport": {}, "dpr": 2 },
   "capture": {
@@ -80,12 +80,12 @@ This is the same posture as an Obsidian vault:
 | `id` | yes | UUIDv7; also the clip folder's name. |
 | `kind` | yes | `element` (picked on a page), `region` (dragged box), `page` (whole visible page, or a card drawn for an X post with no pictures), `image` (saved with "Save Image to Ponds", or a picture from an X post), `file` (any other image in the vault). |
 | `created`, `updated` | yes | ISO 8601 UTC. `updated` changes with any edit to the record. |
-| `image.path` | yes | Vault-relative, `/`-separated path of the image file. |
-| `image.sha256` | yes | Lowercase hex SHA-256 of the image file's bytes. |
-| `image.size`, `image.width`, `image.height` | yes | Bytes and pixel size of the image file. |
+| `media.path` | yes | Vault-relative, `/`-separated path of the image file. |
+| `media.sha256` | yes | Lowercase hex SHA-256 of the image file's bytes. |
+| `media.size`, `media.width`, `media.height` | yes | Bytes and pixel size of the image file. |
 | `note` | yes | The user's note, may be empty. |
 | `source` | no | Page the clip came from: `url`, `title`, `domain`, optional `favicon`, `description`, `author`, `published`, `site`. Absent for `file`. |
-| `imageUrl` | no | `image` only: the original image's URL. |
+| `mediaUrl` | no | `image` only: the original file's URL. |
 | `context` | no | What was picked or saved (label, visible text, alt text, nearest headings). |
 | `anchor` | no | `element`: enough to find the element on the page again. |
 | `capture` | no | `element`/`region`: the image file is `crop`, cut from `viewport.webp` (`viewport` size, image pixels; `dpr` = image pixels per CSS pixel). `selection` is the picked area without padding, or `null`. |
@@ -118,7 +118,7 @@ to merge two edits of one file.
 
 ## How a record finds its image
 
-The record points at the image (`image.path` + `image.sha256`); the image
+The record points at the image (`media.path` + `media.sha256`); the image
 never points back and is never modified. Each scan pairs records and files:
 
 1. Same path and same hash: unchanged.

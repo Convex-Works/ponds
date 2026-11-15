@@ -25,9 +25,9 @@ describe('titleFromFileName', () => {
 
 describe('clipTitle', () => {
   const image = { path: 'moodboard/concrete-planter_moodboard.jpg', sha256: '', size: 0, width: 0, height: 0 };
-  it('is the file name for image files', () => expect(clipTitle({ kind: 'file', image })).toBe('concrete-planter moodboard'));
+  it('is the file name for image files', () => expect(clipTitle({ kind: 'file', media: image })).toBe('concrete-planter moodboard'));
   it('is the page title otherwise', () =>
-    expect(clipTitle({ kind: 'page', image, source: { url: '', title: ' Pricing ', domain: '' } })).toBe('Pricing'));
+    expect(clipTitle({ kind: 'page', media: image, source: { url: '', title: ' Pricing ', domain: '' } })).toBe('Pricing'));
 });
 
 describe('baseName', () => {

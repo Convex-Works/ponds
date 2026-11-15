@@ -27,7 +27,7 @@ describe('missingClips', () => {
   });
 
   it('wants each picture not saved yet, and no card', () => {
-    const known = new Set([clipKey({ imageUrl: media[0]!.url, source: postSource(post) })]);
+    const known = new Set([clipKey({ mediaUrl: media[0]!.url, source: postSource(post) })]);
     expect(missingClips({ ...post, media }, known)).toEqual([media[1]]);
   });
 });

@@ -5,10 +5,10 @@ const opts = { columns: 3, gap: 10, columnWidth: 100, caption: 20, rowGap: 10 };
 
 describe('aspectOf', () => {
   it('uses the image size', () => {
-    expect(aspectOf({ image: { width: 400, height: 200 } })).toBe(2);
+    expect(aspectOf({ media: { width: 400, height: 200 } })).toBe(2);
   });
   it('treats empty sizes as square', () => {
-    expect(aspectOf({ image: { width: 0, height: 0 } })).toBe(1);
+    expect(aspectOf({ media: { width: 0, height: 0 } })).toBe(1);
   });
 });
 

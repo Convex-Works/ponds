@@ -27,7 +27,7 @@
   let areaWidth = $state(0);
   let areaHeight = $state(0);
   const area = $derived({ width: areaWidth, height: areaHeight });
-  const imageCss = $derived({ width: clip.image.width / dpr, height: clip.image.height / dpr });
+  const imageCss = $derived({ width: clip.media.width / dpr, height: clip.media.height / dpr });
   const shotCss = capture ? { width: capture.viewport.width / dpr, height: capture.viewport.height / dpr } : null;
   const imageBox = $derived(fitRect(imageCss, area, MAX_SCALE));
   const viewBox = $derived(fitRect(shotCss ?? imageCss, area, MAX_SCALE));

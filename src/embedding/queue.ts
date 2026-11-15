@@ -13,7 +13,7 @@
 import { allIndexEntries, getClip, listClips, putIndexEntry } from '@/shared/db';
 import { emit } from '@/shared/messages';
 import type { Clip } from '@/shared/types';
-import { clipImageBlob } from '@/vault/read';
+import { clipMediaBlob } from '@/vault/read';
 import { fingerprint, sameContent } from './fingerprint';
 import { currentModelKey, embedItem, ModelUnavailable, type ClipEmbedding } from './model';
 
@@ -107,17 +107,17 @@ async function pass(skipped: Set<string>): Promise<boolean> {
  * it was being embedded; nothing stored).
  */
 async function indexOne(clip: Clip): Promise<'indexed' | 'unreadable' | 'changed'> {
-  let image: Blob | undefined;
+  let media: Blob | undefined;
   try {
-    image = await clipImageBlob(clip);
+    media = await clipMediaBlob(clip);
   } catch (error) {
-    console.warn('[ponds] could not read the image of', clip.id, error);
+    console.warn('[ponds] could not read the media of', clip.id, error);
   }
-  if (!image) return 'unreadable'; // vault locked or file not available yet; not a failure
+  if (!media) return 'unreadable'; // vault locked or file not available yet; not a failure
 
   let result: ClipEmbedding | { key: string; error: string };
   try {
-    result = await embedItem(clip, image);
+    result = await embedItem(clip, media);
   } catch (error) {
     if (error instanceof ModelUnavailable) throw error;
     console.warn('[ponds] indexing failed for', clip.id, error);

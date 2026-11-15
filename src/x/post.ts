@@ -22,8 +22,8 @@ export function postSource(post: XPost): PageMeta {
 }
 
 /** What tells one post's clip from another: its picture, or for a post without any, the post. */
-export function clipKey(clip: Pick<Clip, 'imageUrl' | 'source'>): string | undefined {
-  return clip.imageUrl ?? clip.source?.url;
+export function clipKey(clip: Pick<Clip, 'mediaUrl' | 'source'>): string | undefined {
+  return clip.mediaUrl ?? clip.source?.url;
 }
 
 /**

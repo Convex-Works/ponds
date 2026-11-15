@@ -101,7 +101,7 @@ async function clipPosts(posts: XPost[]): Promise<XClipped> {
             tabTitle: source.title,
             source,
             content: post.text,
-            ...(media ? { imageUrl: media.url } : {}),
+            ...(media ? { mediaUrl: media.url } : {}),
             context: { kind: 'post', label: `post by @${post.handle}`, text: '', headings: [], ...(media?.alt ? { alt: media.alt } : {}) },
           },
           image,

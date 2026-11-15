@@ -20,23 +20,23 @@ const pool = new UrlPool({
     const kind = key.slice(key.lastIndexOf(':') + 1) as ImageKind;
     const queued = await getOutbox(id);
     if (kind === 'viewport') return queued?.viewport ?? (await readVaultFile(`${clipDir(id)}/${VIEWPORT_FILE}`));
-    if (queued) return queued.image;
+    if (queued) return queued.media;
     const sha = key.slice(id.length + 1, key.lastIndexOf(':'));
     return (await getThumb(sha)) ?? (await readVaultFile(paths.get(key) ?? ''));
   },
 });
 
-function keyOf(clip: Pick<Clip, 'id' | 'image'>, kind: ImageKind): string {
-  return kind === 'image' ? `${clip.id}:${clip.image.sha256}:image` : `${clip.id}:viewport`;
+function keyOf(clip: Pick<Clip, 'id' | 'media'>, kind: ImageKind): string {
+  return kind === 'image' ? `${clip.id}:${clip.media.sha256}:image` : `${clip.id}:viewport`;
 }
 
-export function acquireImage(clip: Pick<Clip, 'id' | 'image'>, kind: ImageKind): Promise<string | undefined> {
+export function acquireImage(clip: Pick<Clip, 'id' | 'media'>, kind: ImageKind): Promise<string | undefined> {
   const key = keyOf(clip, kind);
-  paths.set(key, clip.image.path);
+  paths.set(key, clip.media.path);
   return pool.acquire(key);
 }
 
-export function releaseImage(clip: Pick<Clip, 'id' | 'image'>, kind: ImageKind): void {
+export function releaseImage(clip: Pick<Clip, 'id' | 'media'>, kind: ImageKind): void {
   pool.release(keyOf(clip, kind));
 }
 
@@ -46,6 +46,6 @@ export function dropImages(id: string): void {
 }
 
 /** The untouched image file (still queued, or in the vault), or undefined when it can't be read. */
-export async function originalFile(clip: Pick<Clip, 'id' | 'image'>): Promise<Blob | undefined> {
-  return (await getOutbox(clip.id))?.image ?? (await readVaultFile(clip.image.path));
+export async function originalFile(clip: Pick<Clip, 'id' | 'media'>): Promise<Blob | undefined> {
+  return (await getOutbox(clip.id))?.media ?? (await readVaultFile(clip.media.path));
 }

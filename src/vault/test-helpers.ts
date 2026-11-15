@@ -210,7 +210,7 @@ export function clip(overrides: Partial<Clip> = {}): Clip {
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,
     note: 'A note',
-    image: { path: 'Clips/2026-11-03 Pricing.png', sha256: 'a'.repeat(64), size: 10, width: 100, height: 80 },
+    media: { path: 'Clips/2026-11-03 Pricing.png', sha256: 'a'.repeat(64), size: 10, width: 100, height: 80 },
     source: { url: 'https://linear.app/pricing', title: 'Pricing', domain: 'linear.app' },
     content: '',
     ...overrides,
@@ -219,13 +219,13 @@ export function clip(overrides: Partial<Clip> = {}): Clip {
 
 /** An outbox entry whose clip describes `image` truthfully, to be written at `path`. */
 export async function outboxEntry(
-  overrides: Partial<Omit<Clip, 'image'>> & { path?: string } = {},
+  overrides: Partial<Omit<Clip, 'media'>> & { path?: string } = {},
   image = imageBytes(100, 80, overrides.id ?? 'x'),
   extra: Partial<OutboxEntry> = {},
 ): Promise<OutboxEntry> {
   const { sha256 } = await import('../shared/sha256');
   const { width, height } = await fakeDecode(image);
   const { path = 'Clips/2026-11-03 Pricing.png', ...rest } = overrides;
-  const c = clip({ ...rest, image: { path, sha256: await sha256(image), size: image.size, width, height } });
-  return { id: c.id, clip: c, image, queuedAt: c.createdAt, ...extra };
+  const c = clip({ ...rest, media: { path, sha256: await sha256(image), size: image.size, width, height } });
+  return { id: c.id, clip: c, media: image, queuedAt: c.createdAt, ...extra };
 }

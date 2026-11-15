@@ -57,7 +57,7 @@
   });
 
   const isFile = $derived(clip?.kind === 'file');
-  const folder = $derived(clip ? folderOf(clip.image.path) : '');
+  const folder = $derived(clip ? folderOf(clip.media.path) : '');
   const source = $derived(clip?.source);
 
   /** Opens the clip's image file, untouched, in a new tab. */
@@ -118,7 +118,7 @@
   <article class="px-4 pt-6 sm:px-8" aria-label={clipLabel(clip)}>
     <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-label="Clip">
-        {#key `${clip.id}:${clip.image.sha256}`}
+        {#key `${clip.id}:${clip.media.sha256}`}
           <Stage {clip} bind:zoomed bind:this={stage} />
         {/key}
         <div class="mt-3 flex h-6 items-center text-xs text-muted">
@@ -129,7 +129,7 @@
             </button>
           {:else if clip.kind !== 'page'}
             <span class="text-faint"
-              >{fileSummary(clip.image.width, clip.image.height, clip.image.size, formatName(imageTypeOf({ type: '', name: clip.image.path }) ?? ''))}</span
+              >{fileSummary(clip.media.width, clip.media.height, clip.media.size, formatName(imageTypeOf({ type: '', name: clip.media.path }) ?? ''))}</span
             >
           {/if}
         </div>
@@ -146,8 +146,8 @@
 
         {#if isFile || !source}
           <div class="flex flex-col gap-2">
-            <p class="text-sm leading-snug break-all text-ink">{baseName(clip.image.path)}</p>
-            <span class="truncate text-xs text-muted" title={clip.image.path}>{folder || library.vault?.name || 'Library folder'}</span>
+            <p class="text-sm leading-snug break-all text-ink">{baseName(clip.media.path)}</p>
+            <span class="truncate text-xs text-muted" title={clip.media.path}>{folder || library.vault?.name || 'Library folder'}</span>
           </div>
         {:else}
           <div class="flex flex-col gap-2">
@@ -200,7 +200,7 @@
           {#if !isFile}
             <div>
               <dt>File</dt>
-              <dd title={clip.image.path}>{clip.image.path}</dd>
+              <dd title={clip.media.path}>{clip.media.path}</dd>
             </div>
           {/if}
         </dl>

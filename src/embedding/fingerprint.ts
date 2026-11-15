@@ -15,7 +15,7 @@ export function fingerprint(modelKey: string, clip: Clip): string {
 
 /** The fingerprint without the model: image bytes and the text the model sees. */
 export function contentDigest(clip: Clip): string {
-  return `${clip.image.sha256}|${fnv1a(meaningPrompt(clip))}`;
+  return `${clip.media.sha256}|${fnv1a(meaningPrompt(clip))}`;
 }
 
 /** Whether `stored` was computed from this clip as it is now, by any model. */

@@ -8,7 +8,7 @@ const clip: Clip = {
   createdAt: Date.parse('2026-11-03T10:00:00.000Z'),
   updatedAt: Date.parse('2026-11-03T10:05:00.000Z'),
   note: 'Nice toggle',
-  image: { path: 'Clips/a.webp', sha256: 'a'.repeat(64), size: 10, width: 4, height: 3 },
+  media: { path: 'Clips/a.webp', sha256: 'a'.repeat(64), size: 10, width: 4, height: 3 },
   source: { url: 'https://linear.app/pricing', title: 'Pricing', domain: 'linear.app' },
   capture: { viewport: { width: 8, height: 6, dpr: 2 }, crop: { x: 1, y: 1, width: 4, height: 3 }, selection: null },
   content: 'page text',
@@ -33,8 +33,8 @@ describe('clip.json', () => {
     ['not JSON', '{'],
     ['another format', JSON.stringify({ format: 'other', version: 1 })],
     ['a newer version', serializeClip(clip).replace('"version": 1', '"version": 2')],
-    ['a path leaving the vault', serializeClip({ ...clip, image: { ...clip.image, path: '../x.webp' } })],
-    ['a bad hash', serializeClip({ ...clip, image: { ...clip.image, sha256: 'xyz' } })],
+    ['a path leaving the vault', serializeClip({ ...clip, media: { ...clip.media, path: '../x.webp' } })],
+    ['a bad hash', serializeClip({ ...clip, media: { ...clip.media, sha256: 'xyz' } })],
   ])('rejects %s', (_, text) => expect(() => parseClip(text)).toThrow(ClipFormatError));
 });
 

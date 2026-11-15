@@ -54,12 +54,12 @@ describe('fileClip', () => {
       updatedAt: 1000,
       note: '',
       content: '',
-      image: { path: 'Clips/Barbican conservatory.jpg', sha256: hash.sha256, size: 3_250_000, width: 4032, height: 3024 },
+      media: { path: 'Clips/Barbican conservatory.jpg', sha256: hash.sha256, size: 3_250_000, width: 4032, height: 3024 },
     });
     expect(clip.source).toBeUndefined();
   });
   it('makes unsafe names safe', () => {
-    expect(fileClip({ name: 'a/b:c?.png', size: 1 }, 'image/png', hash, 1).image.path).toBe('Clips/a b c.png');
+    expect(fileClip({ name: 'a/b:c?.png', size: 1 }, 'image/png', hash, 1).media.path).toBe('Clips/a b c.png');
   });
   it('gives each clip its own time-ordered id', () => {
     const a = fileClip({ name: 'a.png', size: 1 }, 'image/png', hash, 1000);

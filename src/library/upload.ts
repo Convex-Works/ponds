@@ -52,7 +52,7 @@ export function fileClip(
     createdAt,
     updatedAt: createdAt,
     note: '',
-    image: {
+    media: {
       path: droppedFilePath(file.name, extension),
       sha256: image.sha256,
       size: file.size,
@@ -83,7 +83,7 @@ export async function importFiles(files: File[], hooks: UploadHooks): Promise<Up
       const { width, height } = bitmap;
       bitmap.close();
       const clip = fileClip(file, type, { sha256: await sha256(file), width, height }, createdAt);
-      await queueClip({ id: clip.id, clip, image: file, queuedAt: Date.now() });
+      await queueClip({ id: clip.id, clip, media: file, queuedAt: Date.now() });
       ids.push(clip.id);
       hooks.added(clip);
     } catch (error) {

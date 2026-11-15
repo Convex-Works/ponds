@@ -61,7 +61,7 @@
 <div bind:clientWidth={width} class="w-full">
   <div role="list" aria-label={label} class="relative w-full" style:height="{layout.height}px">
     <!-- Keyed by the image's hash too, so an edited file loads afresh. -->
-    {#each shown as clip, i (`${clip.id}:${clip.image.sha256}`)}
+    {#each shown as clip, i (`${clip.id}:${clip.media.sha256}`)}
       {@const tile = layout.tiles[i]}
       {#if tile}
         <div role="listitem" class="contents">

@@ -60,7 +60,7 @@ describe('vault service', () => {
     await whenIdle();
     const clips = await listClips();
     expect(clips.map((c) => c.kind).sort()).toEqual(['element', 'file']);
-    expect(clips.find((c) => c.id === 'queued')?.image.path).toBe('Clips/2026-11-03 Pricing.png');
+    expect(clips.find((c) => c.id === 'queued')?.media.path).toBe('Clips/2026-11-03 Pricing.png');
     expect(kickQueue).toHaveBeenCalled();
     expect(emit).toHaveBeenCalledWith('event/indexing', { progress: { phase: 'scanning', done: 1, total: 1 } });
     expect(emit).toHaveBeenLastCalledWith('event/indexing', { progress: null });
@@ -160,6 +160,6 @@ describe('vault service', () => {
     vi.advanceTimersByTime(1500);
     vi.useRealTimers();
     await whenIdle();
-    expect((await listClips()).map((c) => c.image.path)).toEqual(['new.png']);
+    expect((await listClips()).map((c) => c.media.path)).toEqual(['new.png']);
   });
 });

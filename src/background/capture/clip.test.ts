@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildClip, mergeMeta, pageOf, type ClipInput } from './clip';
 
 const createdAt = new Date(2026, 10, 3, 10).getTime();
-const image = { type: 'image/webp', sha256: 'a'.repeat(64), size: 1234, width: 640, height: 480 };
+const media = { type: 'image/webp', sha256: 'a'.repeat(64), size: 1234, width: 640, height: 480 };
 const source = { url: 'https://linear.app/pricing', title: 'Pricing – Linear', domain: 'linear.app' };
-const input: ClipInput = { id: 'c1', kind: 'element', createdAt, note: '  Nice toggle ', tabTitle: 'Pricing – Linear', source, image };
+const input: ClipInput = { id: 'c1', kind: 'element', createdAt, note: '  Nice toggle ', tabTitle: 'Pricing – Linear', source, media };
 
 describe('buildClip', () => {
   it('names the file after the tab title and describes the image', () => {
@@ -15,25 +15,25 @@ describe('buildClip', () => {
       createdAt,
       updatedAt: createdAt,
       note: 'Nice toggle',
-      image: { path: 'Clips/2026-11-03 Pricing – Linear.webp', sha256: image.sha256, size: 1234, width: 640, height: 480 },
+      media: { path: 'Clips/2026-11-03 Pricing – Linear.webp', sha256: media.sha256, size: 1234, width: 640, height: 480 },
       source,
       content: '',
     });
   });
 
   it('takes the extension from the image type', () => {
-    const clip = buildClip({ ...input, kind: 'image', image: { ...image, type: 'image/jpeg' }, imageUrl: 'https://cdn.example/hero.jpg' });
-    expect(clip.image.path).toBe('Clips/2026-11-03 Pricing – Linear.jpg');
-    expect(clip.imageUrl).toBe('https://cdn.example/hero.jpg');
+    const clip = buildClip({ ...input, kind: 'image', media: { ...media, type: 'image/jpeg' }, mediaUrl: 'https://cdn.example/hero.jpg' });
+    expect(clip.media.path).toBe('Clips/2026-11-03 Pricing – Linear.jpg');
+    expect(clip.mediaUrl).toBe('https://cdn.example/hero.jpg');
   });
 
   it('falls back to a saved image’s file name, then the site', () => {
     const untitled = { ...input, kind: 'image' as const, tabTitle: '' };
-    expect(buildClip({ ...untitled, imageUrl: 'https://cdn.example/a/blue%20chair.png' }).image.path).toBe(
+    expect(buildClip({ ...untitled, mediaUrl: 'https://cdn.example/a/blue%20chair.png' }).media.path).toBe(
       'Clips/2026-11-03 blue chair.webp',
     );
-    expect(buildClip({ ...untitled, imageUrl: 'https://cdn.example/IMG_2034.jpg' }).image.path).toBe('Clips/2026-11-03 linear.app.webp');
-    expect(buildClip({ ...untitled, imageUrl: 'data:' }).image.path).toBe('Clips/2026-11-03 linear.app.webp');
+    expect(buildClip({ ...untitled, mediaUrl: 'https://cdn.example/IMG_2034.jpg' }).media.path).toBe('Clips/2026-11-03 linear.app.webp');
+    expect(buildClip({ ...untitled, mediaUrl: 'data:' }).media.path).toBe('Clips/2026-11-03 linear.app.webp');
   });
 
   it('leaves out fields that are not there', () => {
@@ -43,7 +43,7 @@ describe('buildClip', () => {
   });
 
   it('refuses a type it has no extension for', () => {
-    expect(() => buildClip({ ...input, image: { ...image, type: 'image/svg+xml' } })).toThrow();
+    expect(() => buildClip({ ...input, media: { ...media, type: 'image/svg+xml' } })).toThrow();
   });
 });
 

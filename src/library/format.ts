@@ -4,12 +4,12 @@ import { baseName, clipTitle } from '../shared/clip';
 import type { Clip } from '../shared/types';
 
 /** What we call a clip in words: its note, else its title, else what was picked, else its file name. */
-export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'>): string {
+export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'media' | 'context'>): string {
   return (
     clip.note.trim() ||
     clipTitle(clip) ||
     clip.context?.label.trim() ||
-    baseName(clip.image.path) ||
+    baseName(clip.media.path) ||
     clip.source?.domain ||
     'Untitled clip'
   );
@@ -22,8 +22,8 @@ export function folderOf(path: string): string {
 }
 
 /** The quiet second line under a block: the site, or for image files the folder they're in. */
-export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'image'>): string {
-  if (clip.kind === 'file') return baseName(folderOf(clip.image.path)) || 'Library folder';
+export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'media'>): string {
+  if (clip.kind === 'file') return baseName(folderOf(clip.media.path)) || 'Library folder';
   return clip.source?.domain ?? '';
 }
 

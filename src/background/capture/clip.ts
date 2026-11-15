@@ -19,9 +19,9 @@ export interface ClipInput {
   /** The tab's title at save time. Names the image file, which is never renamed after. */
   tabTitle: string | undefined;
   source: PageMeta;
-  /** The image file's bytes, described. `type` picks the extension. */
-  image: { type: string; sha256: string; size: number; width: number; height: number };
-  imageUrl?: string;
+  /** The media file's bytes, described. `type` picks the extension. */
+  media: { type: string; sha256: string; size: number; width: number; height: number };
+  mediaUrl?: string;
   context?: ElementContext;
   anchor?: Anchor;
   capture?: CaptureGeometry;
@@ -30,7 +30,7 @@ export interface ClipInput {
 
 /** A new clip, with its vault path chosen from the page it came from. Throws for an image type Ponds doesn't write. */
 export function buildClip(input: ClipInput): Clip {
-  const { type, ...image } = input.image;
+  const { type, ...media } = input.media;
   const extension = EXTENSIONS[type];
   if (!extension) throw new Error(`No file extension for ${type}`);
   const clip: Clip = {
@@ -39,12 +39,12 @@ export function buildClip(input: ClipInput): Clip {
     createdAt: input.createdAt,
     updatedAt: input.createdAt,
     note: input.note.trim(),
-    image: { path: newClipPath(fileTitle(input), input.createdAt, extension), ...image },
+    media: { path: newClipPath(fileTitle(input), input.createdAt, extension), ...media },
     source: input.source,
     content: input.content ?? '',
   };
   // Only fields that are there, so clip.json stays clean.
-  if (input.imageUrl !== undefined) clip.imageUrl = input.imageUrl;
+  if (input.mediaUrl !== undefined) clip.mediaUrl = input.mediaUrl;
   if (input.context) clip.context = input.context;
   if (input.anchor) clip.anchor = input.anchor;
   if (input.capture) clip.capture = input.capture;
@@ -59,9 +59,9 @@ export function buildClip(input: ClipInput): Clip {
 function fileTitle(input: ClipInput): string {
   const title = input.tabTitle?.trim();
   if (title) return title;
-  if (input.imageUrl && /^https?:/i.test(input.imageUrl)) {
+  if (input.mediaUrl && /^https?:/i.test(input.mediaUrl)) {
     try {
-      const name = titleFromFileName(decodeURIComponent(baseName(new URL(input.imageUrl).pathname)));
+      const name = titleFromFileName(decodeURIComponent(baseName(new URL(input.mediaUrl).pathname)));
       if (name) return name;
     } catch {
       // A malformed URL or escape: fall through.

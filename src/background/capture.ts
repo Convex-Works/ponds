@@ -91,13 +91,13 @@ async function startSelection(tab: Browser.tabs.Tab): Promise<void> {
 type Stored = { ok: true; clip: Clip } | { ok: false; error: string };
 
 /** Everything but the image file, which `queue` describes. */
-type Draft = Omit<ClipInput, 'image'>;
+type Draft = Omit<ClipInput, 'media'>;
 
-/** Hashes the image, puts the clip in the outbox, tells open pages and asks the offscreen document to write it. */
-export async function queue(draft: Draft, image: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
-  const { blob, width, height } = image;
-  const clip = buildClip({ ...draft, image: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height } });
-  await queueClip({ id: clip.id, clip, image: blob, ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
+/** Hashes the media, puts the clip in the outbox, tells open pages and asks the offscreen document to write it. */
+export async function queue(draft: Draft, media: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
+  const { blob, width, height } = media;
+  const clip = buildClip({ ...draft, media: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height } });
+  await queueClip({ id: clip.id, clip, media: blob, ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
   emit('event/clips', { ids: [clip.id] });
   void kickVault();
   return clip;
@@ -251,7 +251,7 @@ function storeFetched(id: string, tab: Browser.tabs.Tab, image: FetchedImage, me
       note: '',
       tabTitle: tab.title,
       source: pageOf(tab),
-      imageUrl: message.src.startsWith('data:') ? 'data:' : message.src,
+      mediaUrl: message.src.startsWith('data:') ? 'data:' : message.src,
       context: message.context,
       anchor: message.anchor,
     },

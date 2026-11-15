@@ -67,8 +67,8 @@ export interface PageExtract {
   content: string;
 }
 
-/** The clip's image file in the vault. */
-export interface ClipImage {
+/** The clip's media file in the vault. */
+export interface ClipMedia {
   /** Vault-relative, `/`-separated, e.g. `Clips/2026-11-03 Pricing.webp`. */
   path: string;
   /** Lowercase hex SHA-256 of the file's bytes. */
@@ -106,11 +106,11 @@ export interface Clip {
   updatedAt: number;
   /** Optional note typed by the user. */
   note: string;
-  image: ClipImage;
+  media: ClipMedia;
   /** The page it came from. Absent for `file` clips. */
   source?: PageMeta;
-  /** `image` clips: the original image's URL (`data:` when it was inline). */
-  imageUrl?: string;
+  /** `image` clips: the original file's URL (`data:` when it was inline). */
+  mediaUrl?: string;
   context?: ElementContext;
   anchor?: Anchor;
   /** `element` and `region` clips only. */
@@ -140,8 +140,8 @@ export type ClipVectors = Extract<IndexEntry, { state: 'done' }>;
 export interface OutboxEntry {
   id: string;
   clip: Clip;
-  /** The bytes of `clip.image`. */
-  image: Blob;
+  /** The bytes of `clip.media`. */
+  media: Blob;
   /** `element`/`region` clips: the full screenshot. */
   viewport?: Blob;
   queuedAt: number;

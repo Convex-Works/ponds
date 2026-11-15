@@ -39,13 +39,13 @@ describe('relativeTime', () => {
 });
 
 const image = { path: 'Clips/2026-11-03 A page.webp', sha256: 'a'.repeat(64), size: 1, width: 1, height: 1 };
-const page: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'> = {
+const page: Pick<Clip, 'kind' | 'note' | 'source' | 'media' | 'context'> = {
   kind: 'element',
   note: '',
   source: { url: 'https://example.com', title: 'A page', domain: 'example.com' },
-  image,
+  media: image,
 };
-const file = (path: string) => ({ kind: 'file' as const, note: '', image: { ...image, path } });
+const file = (path: string) => ({ kind: 'file' as const, note: '', media: { ...image, path } });
 
 describe('clipLabel', () => {
   it('prefers the note, then the title, then what was picked, then the file name', () => {

@@ -29,7 +29,7 @@ export function titleFromFileName(name: string): string {
  * A clip's title: its page's title, or for `file` clips the file name
  * (so renaming the file renames the clip). '' when there is nothing useful.
  */
-export function clipTitle(clip: Pick<Clip, 'kind' | 'source' | 'image'>): string {
-  if (clip.kind === 'file') return titleFromFileName(baseName(clip.image.path));
+export function clipTitle(clip: Pick<Clip, 'kind' | 'source' | 'media'>): string {
+  if (clip.kind === 'file') return titleFromFileName(baseName(clip.media.path));
   return clip.source?.title.trim() ?? '';
 }
