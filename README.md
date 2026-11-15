@@ -24,11 +24,14 @@ works while it downloads, and in browsers without WebGPU.
 - Press `Ctrl+.` (Control on macOS too) on any page. Point at an element and
   click it, or drag over an area. Press ↑ to widen the selection and ↓ to
   narrow it.
-- Type a note if you want, and press Enter.
+- Type a note if you want, and press Enter. Press ⌥↵ (Alt+Enter) instead to
+  record that area as a video, up to a minute, once recording is on in
+  Settings. On a video with its own file, ⌥↵ saves the file itself.
 - Click the toolbar button to clip the whole visible page.
 - Right-click an image and choose **Save Image to Ponds** to keep the
-  original at full size.
-- Drop image files onto the library, or put them in your library folder.
+  original at full size, or a video and choose **Save Video to Ponds**.
+- Drop images or videos (MP4, WebM, MOV, up to 100 MB) onto the library, or
+  put them in your library folder.
 
 Search by words or by meaning. Open a clip to see similar ones, and keep
 going from one to the next. Extensions can't run on browser pages, extension
@@ -37,7 +40,8 @@ stores or PDFs.
 ## Your library is a folder
 
 Ponds keeps your library in the folder you choose, like an Obsidian vault.
-Images are ordinary files that you can open, rename, move and add yourself.
+Images and videos are ordinary files that you can open, rename, move and add
+yourself.
 Ponds keeps its notes about them in a hidden `.ponds` folder, in an open
 format: see [docs/vault.md](docs/vault.md).
 
@@ -62,8 +66,9 @@ on, and has no site access otherwise.
   this on, waits for a sync.
 - A sync opens your bookmarks in a new tab and scrolls it. Keep that tab in
   front: X loads more of the list only while the tab is on screen.
-- Each picture in a post becomes a clip. A video or GIF becomes its still
-  image, and a post with no pictures becomes a card with its text.
+- Each picture in a post becomes a clip, and a post with no pictures becomes
+  a card with its text. A video or GIF becomes its still image, or, with
+  **Save videos** on, the video itself when it is up to 100 MB.
 - A sync skips what is already in your library, so you can run it again. A
   clip that you deleted comes back on the next sync.
 
