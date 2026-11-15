@@ -1,13 +1,15 @@
 <script lang="ts">
-  // The clip's image drawn large. For element and region clips, zooming out
-  // grows the crop back into the whole viewport screenshot it was cut from,
-  // in one continuous motion: the viewport starts transformed and clipped so
-  // its crop area sits exactly where the crop was, then settles to its full size.
+  // The clip's image drawn large, or its video playing. For element and
+  // region clips, zooming out grows the crop back into the whole viewport
+  // screenshot it was cut from, in one continuous motion: the viewport starts
+  // transformed and clipped so its crop area sits exactly where the crop was,
+  // then settles to its full size.
   import { tick, untrack } from 'svelte';
+  import { isVideoClip } from '../shared/clip';
   import type { Clip } from '../shared/types';
   import { fitRect, insetFor, rectToPercent, transformOnto, type PercentRect } from './geometry';
   import { clipLabel } from './format';
-  import { acquireImage, releaseImage } from './images';
+  import { acquireImage, originalFile, releaseImage } from './images';
   import { library } from './library.svelte';
 
   let { clip, zoomed = $bindable(false) }: { clip: Clip; zoomed?: boolean } = $props();
@@ -19,6 +21,8 @@
 
   // A clip's image never changes inside one Stage (the parent keys it by id and hash).
   const capture = untrack(() => clip.capture);
+  const video = untrack(() => isVideoClip(clip));
+  const autoplay = !reducedMotion();
   const label = $derived(clipLabel(clip));
   const dpr = capture && capture.viewport.dpr > 0 ? capture.viewport.dpr : 1;
   const cropPct = capture ? rectToPercent(capture.crop, capture.viewport) : null;
@@ -34,7 +38,9 @@
 
   let imageSrc = $state<string | undefined>();
   let viewSrc = $state<string | undefined>();
+  let videoSrc = $state<string | undefined>();
   let imageMissing = $state(false);
+  let videoMissing = $state(false);
   let viewLoading: Promise<string | undefined> | undefined;
   let decoded = false;
 
@@ -53,6 +59,22 @@
     });
   }
 
+  /** The video plays from its file, as an object URL held until the Stage goes. */
+  function loadVideo() {
+    videoMissing = false;
+    originalFile(clip).then(
+      (blob) => {
+        if (!alive) return;
+        if (blob) videoSrc = URL.createObjectURL(blob);
+        videoMissing = !blob;
+      },
+      (error: unknown) => {
+        console.warn('[ponds] could not read the video of', clip.id, error);
+        if (alive) videoMissing = true;
+      },
+    );
+  }
+
   function loadViewport() {
     viewHeld = true;
     viewLoading = acquireImage(clip, 'viewport').then((url) => {
@@ -64,6 +86,7 @@
   $effect(() => {
     untrack(() => {
       loadImage();
+      if (video) loadVideo();
       // Fetch the viewport up front so the first zoom has nothing to wait for.
       if (capture) loadViewport();
     });
@@ -71,6 +94,7 @@
       alive = false;
       if (imageHeld) releaseImage(clip, 'image');
       if (viewHeld) releaseImage(clip, 'viewport');
+      if (videoSrc) URL.revokeObjectURL(videoSrc);
     };
   });
 
@@ -79,6 +103,7 @@
     void library.reconnected;
     untrack(() => {
       if (imageMissing && !imageHeld) loadImage();
+      if (video && videoMissing) loadVideo();
       if (capture && !viewSrc && !viewHeld) loadViewport();
     });
   });
@@ -152,7 +177,16 @@
 
 <div class="stage relative overflow-hidden" bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
   {#if areaWidth > 0}
-    {#if !zoomed}
+    {#if !zoomed && video}
+      <div class="absolute overflow-hidden rounded-card bg-surface" style={box(imageBox)}>
+        {#if videoSrc}
+          <video src={videoSrc} poster={imageSrc} aria-label={label} controls loop muted playsinline {autoplay} class="h-full w-full object-contain"
+          ></video>
+        {:else if videoMissing}
+          <span class="grid h-full place-items-center text-xs text-faint">The video file can’t be read right now.</span>
+        {/if}
+      </div>
+    {:else if !zoomed}
       <button
         type="button"
         tabindex="-1"

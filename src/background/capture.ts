@@ -90,14 +90,22 @@ async function startSelection(tab: Browser.tabs.Tab): Promise<void> {
 /** A clip in the outbox, or why there isn't one (said to the user). */
 type Stored = { ok: true; clip: Clip } | { ok: false; error: string };
 
-/** Everything but the image file, which `queue` describes. */
+/** Everything but the media file, which `queue` describes. */
 type Draft = Omit<ClipInput, 'media'>;
 
-/** Hashes the media, puts the clip in the outbox, tells open pages and asks the offscreen document to write it. */
-export async function queue(draft: Draft, media: { blob: Blob; width: number; height: number }, viewport?: Blob): Promise<Clip> {
-  const { blob, width, height } = media;
-  const clip = buildClip({ ...draft, media: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height } });
-  await queueClip({ id: clip.id, clip, media: blob, ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
+/**
+ * Hashes the media, puts the clip in the outbox, tells open pages and asks the
+ * offscreen document to write it. A video gives its `duration` in seconds and,
+ * when the caller has one, a WebP `poster` (else the offscreen document makes it).
+ */
+export async function queue(
+  draft: Draft,
+  media: { blob: Blob; width: number; height: number; duration?: number; poster?: Blob },
+  viewport?: Blob,
+): Promise<Clip> {
+  const { blob, width, height, duration, poster } = media;
+  const clip = buildClip({ ...draft, media: { type: blob.type, sha256: await sha256(blob), size: blob.size, width, height, duration } });
+  await queueClip({ id: clip.id, clip, media: blob, ...(poster ? { poster } : {}), ...(viewport ? { viewport } : {}), queuedAt: Date.now() });
   emit('event/clips', { ids: [clip.id] });
   void kickVault();
   return clip;

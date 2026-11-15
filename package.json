@@ -29,6 +29,7 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "defuddle": "^0.19.6",
-    "idb": "^8.0.4"
+    "idb": "^8.0.4",
+    "mediabunny": "1.66.0"
   }
 }

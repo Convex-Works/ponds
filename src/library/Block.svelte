@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { isVideoClip } from '../shared/clip';
   import type { Clip } from '../shared/types';
   import { clipHash } from './hash';
-  import { clipLabel, sourceLabel } from './format';
+  import { clipLabel, formatDuration, sourceLabel } from './format';
   import { acquireImage, releaseImage } from './images';
   import type { Tile } from './layout';
   import { library } from './library.svelte';
@@ -14,6 +15,7 @@
   let failed = $state(false);
   const label = $derived(clipLabel(clip));
   const domain = $derived(sourceLabel(clip));
+  const duration = $derived(isVideoClip(clip) ? formatDuration(clip.media.duration ?? 0) : '');
 
   // Hold the image's URL only while the block is near the viewport. The grid
   // keys blocks by id and image hash, so the URL's key never changes here.
@@ -61,7 +63,7 @@
   class="block-link group absolute top-0 left-0 block outline-none"
   style:width="{tile.width}px"
   style:transform="translate({tile.x}px, {tile.y}px)"
-  aria-label="{label}, {domain}"
+  aria-label={duration ? `${label}, video ${duration}, ${domain}` : `${label}, ${domain}`}
   data-id={clip.id}
 >
   <div
@@ -78,7 +80,10 @@
         class="h-full w-full select-none {tile.fit === 'cover' ? 'object-cover object-top' : 'object-contain'}"
       />
     {:else if failed}
-      <span class="absolute inset-0 grid place-items-center text-xxs text-faint">No image</span>
+      <span class="absolute inset-0 grid place-items-center text-xxs text-faint">{duration ? 'No preview' : 'No image'}</span>
+    {/if}
+    {#if duration}
+      <span aria-hidden="true" class="absolute right-1.5 bottom-1.5 rounded-card bg-canvas px-1 text-xxs leading-4 text-ink tabular-nums">{duration}</span>
     {/if}
     <span class="frame pointer-events-none absolute inset-0 rounded-card"></span>
   </div>

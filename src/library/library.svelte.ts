@@ -178,7 +178,7 @@ class Library {
     if (!saved) throw new Error('The note wasn’t saved');
   }
 
-  /** Adds dropped image files to the vault. Each appears as soon as it is queued; writing and indexing follow. */
+  /** Adds dropped image and video files to the vault. Each appears as soon as it is queued; writing and indexing follow. */
   async upload(files: File[]): Promise<void> {
     this.rejected = [];
     this.uploading += files.length;
@@ -198,7 +198,7 @@ class Library {
       }
     } catch (error) {
       console.error('[ponds] upload failed', error);
-      this.rejected = files.map((f) => ({ name: f.name, reason: 'couldn’t be saved' }));
+      this.rejected = files.map((f) => ({ name: f.name, reason: 'unsaved' }));
     } finally {
       this.uploading -= left;
     }

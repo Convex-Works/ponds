@@ -1,5 +1,7 @@
-// Image helpers shared by uploads (library page) and "Save Image to Ponds"
-// (background): which formats we take, and the display copy.
+// Which files Ponds takes as clips, shared by uploads (library page), the
+// scan (offscreen document) and saving from pages (background): image and
+// video types, and the display copy of an image. Plain tables and canvas
+// work only: reading video files is shared/video.ts.
 
 /** Longest edge of the display copy. */
 export const DISPLAY_MAX_EDGE = 2048;
@@ -30,18 +32,58 @@ const BY_EXTENSION: Record<string, string> = {
 /** Formats the grid can show straight from the original. */
 const WEB_FRIENDLY = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
 
-export const SUPPORTED_FORMATS = 'PNG, JPEG, GIF, WebP and AVIF';
+/** Video containers, by the MIME types Chrome reports for them. */
+const VIDEO_TYPES: Record<string, string> = {
+  'video/mp4': 'video/mp4',
+  'video/x-m4v': 'video/mp4',
+  'video/webm': 'video/webm',
+  'video/quicktime': 'video/quicktime',
+};
+const VIDEO_BY_EXTENSION: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+};
+const VIDEO_NAMES: Record<string, string> = { 'video/mp4': 'MP4', 'video/webm': 'WebM', 'video/quicktime': 'QuickTime' };
+
+/** Larger videos are not clips: hashing reads a file whole into memory. */
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+/** Saving a video longer than this deserves a word first: the file is large and the model sees only a few frames. */
+export const LONG_VIDEO_SECONDS = 10;
+
+export const SUPPORTED_FORMATS = 'PNG, JPEG, GIF, WebP, AVIF, MP4, WebM and MOV';
+
+const extensionOf = (name: string) => name.split('.').pop()?.toLowerCase() ?? '';
 
 /** The image type of a file, from its MIME type or else its extension; undefined when we can't read it. */
 export function imageTypeOf(file: { type: string; name: string }): string | undefined {
   if (file.type) return file.type in DECODABLE ? file.type : undefined;
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  return BY_EXTENSION[ext];
+  return BY_EXTENSION[extensionOf(file.name)];
 }
 
-/** "JPEG", "PNG"… for display. */
+/** The video type of a file, from its MIME type or else its extension; undefined when it isn't a video Ponds takes. */
+export function videoTypeOf(file: { type: string; name: string }): string | undefined {
+  return file.type ? VIDEO_TYPES[file.type] : VIDEO_BY_EXTENSION[extensionOf(file.name)];
+}
+
+/** An image or video type Ponds takes; undefined for anything else. */
+export function mediaTypeOf(file: { type: string; name: string }): string | undefined {
+  return imageTypeOf(file) ?? videoTypeOf(file);
+}
+
+export function isVideoType(type: string): boolean {
+  return type in VIDEO_NAMES;
+}
+
+/** Whether a vault path is a video: decided by its extension, as for images (docs/vault.md). */
+export function isVideoPath(path: string): boolean {
+  return extensionOf(path) in VIDEO_BY_EXTENSION;
+}
+
+/** "JPEG", "PNG", "MP4"… for display. */
 export function formatName(type: string): string {
-  return DECODABLE[type] ?? (type.replace(/^image\//, '').toUpperCase() || 'Image');
+  return DECODABLE[type] ?? VIDEO_NAMES[type] ?? (type.replace(/^(image|video)\//, '').toUpperCase() || 'File');
 }
 
 /** Scales a size down so its longest edge is at most `max`. Never scales up. */

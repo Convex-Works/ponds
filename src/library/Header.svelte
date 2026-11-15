@@ -38,7 +38,7 @@
           {#if progress.phase === 'scanning' && progress.total === 0}
             Reading folder…
           {:else if progress.phase === 'scanning'}
-            Reading {formatNumber(progress.done)} of {formatCount(progress.total, 'image', 'images')}
+            Reading {formatNumber(progress.done)} of {formatCount(progress.total, 'file', 'files')}
           {:else}
             Updating search, {formatNumber(progress.done)} of {formatNumber(progress.total)}
           {/if}
@@ -52,7 +52,7 @@
   {#if shown && progress}
     <!-- Over the header's bottom border. -->
     <div class="absolute inset-x-0 -bottom-px">
-      <ProgressBar value={percent} label={progress.phase === 'scanning' ? 'Reading images' : 'Updating search'} thickness={1} />
+      <ProgressBar value={percent} label={progress.phase === 'scanning' ? 'Reading files' : 'Updating search'} thickness={1} />
     </div>
   {/if}
 </header>

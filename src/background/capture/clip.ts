@@ -2,6 +2,7 @@
 
 import { baseName, titleFromFileName } from '../../shared/clip';
 import type { Anchor, CaptureGeometry, Clip, ElementContext, PageMeta } from '../../shared/types';
+import { isVideoType } from '../../shared/media';
 import { EXTENSIONS, newClipPath } from '../../vault/format';
 
 /** The tab fields a clip's source is built from. */
@@ -13,14 +14,14 @@ export interface TabInfo {
 
 export interface ClipInput {
   id: string;
-  kind: 'element' | 'region' | 'page' | 'image';
+  kind: 'element' | 'region' | 'page' | 'image' | 'video' | 'recording';
   createdAt: number;
   note: string;
-  /** The tab's title at save time. Names the image file, which is never renamed after. */
+  /** The tab's title at save time. Names the media file, which is never renamed after. */
   tabTitle: string | undefined;
   source: PageMeta;
-  /** The media file's bytes, described. `type` picks the extension. */
-  media: { type: string; sha256: string; size: number; width: number; height: number };
+  /** The media file's bytes, described. `type` picks the extension; videos give their `duration` in seconds. */
+  media: { type: string; sha256: string; size: number; width: number; height: number; duration?: number };
   mediaUrl?: string;
   context?: ElementContext;
   anchor?: Anchor;
@@ -28,18 +29,19 @@ export interface ClipInput {
   content?: string;
 }
 
-/** A new clip, with its vault path chosen from the page it came from. Throws for an image type Ponds doesn't write. */
+/** A new clip, with its vault path chosen from the page it came from. Throws for a media type Ponds doesn't write, or a video without its duration. */
 export function buildClip(input: ClipInput): Clip {
-  const { type, ...media } = input.media;
+  const { type, duration, ...media } = input.media;
   const extension = EXTENSIONS[type];
   if (!extension) throw new Error(`No file extension for ${type}`);
+  if (isVideoType(type) && duration === undefined) throw new Error('A video needs its duration');
   const clip: Clip = {
     id: input.id,
     kind: input.kind,
     createdAt: input.createdAt,
     updatedAt: input.createdAt,
     note: input.note.trim(),
-    media: { path: newClipPath(fileTitle(input), input.createdAt, extension), ...media },
+    media: { path: newClipPath(fileTitle(input), input.createdAt, extension), ...media, ...(duration !== undefined ? { duration } : {}) },
     source: input.source,
     content: input.content ?? '',
   };
@@ -52,8 +54,8 @@ export function buildClip(input: ClipInput): Clip {
 }
 
 /**
- * What the image file is named after: the tab's title; for a saved image on
- * an untitled page, the image's own file name when it says something; else
+ * What the media file is named after: the tab's title; for a saved image or
+ * video on an untitled page, its own file name when it says something; else
  * the site.
  */
 function fileTitle(input: ClipInput): string {

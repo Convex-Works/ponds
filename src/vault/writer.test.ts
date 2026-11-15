@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { serializeClip } from './format';
-import { fakeDecode, imageBytes, MemoryDirectory, outboxEntry } from './test-helpers';
+import { fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
 
@@ -24,7 +24,7 @@ async function load() {
   const { scan } = await import('./scan');
   const { emit } = await import('../shared/messages');
   vi.mocked(emit).mockClear();
-  const rescan = (now = NOW) => scan(vault.handle, { decode: fakeDecode, now: () => now });
+  const rescan = (now = NOW) => scan(vault.handle, { decode: fakeDecode, displayCopy: fakeDisplayCopy, now: () => now });
   return { ...db, ...writer, rescan, emit: vi.mocked(emit) };
 }
 
@@ -55,6 +55,23 @@ describe('flush', () => {
     expect(await getClip('c1')).toEqual(entry.clip);
     expect((await allFileEntries()).map((e) => e.path)).toEqual([PATH]);
     expect(emit).toHaveBeenCalledWith('event/clips', { ids: ['c1'] });
+  });
+
+  it('keeps a video’s poster out of the folder, as its display copy', async () => {
+    const { queueClip, flush, getThumb, allFileEntries, rescan } = await load();
+    const poster = new Blob(['poster'], { type: 'image/webp' });
+    const entry = await outboxEntry({ id: 'v1', kind: 'video', path: 'Clips/2026-11-03 Reel.mp4' }, videoBytes(720, 1280, 6), { poster });
+    await queueClip(entry);
+    await flush(vault.handle);
+
+    expect(vault.writes).toEqual(['Clips/2026-11-03 Reel.mp4', '.ponds/clips/v1/clip.json']);
+    expect((await vault.json('.ponds/clips/v1/clip.json')).media).toMatchObject({ duration: 6 });
+    expect(await getThumb(entry.clip.media.sha256)).toEqual(poster);
+    expect((await allFileEntries())[0]).toMatchObject({ duration: 6 });
+    const writes = vault.writes.length;
+    await rescan();
+    expect(vault.writes.length).toBe(writes);
+    expect(await getThumb(entry.clip.media.sha256)).toEqual(poster);
   });
 
   it('writes no page.md without page text, and a later scan changes nothing', async () => {

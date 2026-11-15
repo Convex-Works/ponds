@@ -47,7 +47,7 @@
     {/if}
     <p>To clip everything on screen, use the Ponds button in your toolbar.</p>
     <p>
-      You can also drop images here, or add them to {folder ? `“${folder}”` : 'your library folder'} in
+      You can also drop images and videos here, or add them to {folder ? `“${folder}”` : 'your library folder'} in
       {mac ? 'Finder' : 'File Explorer'}.
     </p>
   </div>

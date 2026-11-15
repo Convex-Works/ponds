@@ -1,5 +1,6 @@
 // Things every part of Ponds derives from a clip the same way. Pure.
 
+import { isVideoPath } from './media';
 import type { Clip } from './types';
 
 /** The last path segment: `moodboard/a.jpg` → `a.jpg`. */
@@ -32,4 +33,9 @@ export function titleFromFileName(name: string): string {
 export function clipTitle(clip: Pick<Clip, 'kind' | 'source' | 'media'>): string {
   if (clip.kind === 'file') return titleFromFileName(baseName(clip.media.path));
   return clip.source?.title.trim() ?? '';
+}
+
+/** Whether the clip's file is a video (by its extension, docs/vault.md). */
+export function isVideoClip(clip: Pick<Clip, 'media'>): boolean {
+  return isVideoPath(clip.media.path);
 }

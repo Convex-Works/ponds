@@ -12,9 +12,9 @@ interface PondsDB extends DBSchema {
   meta: { key: string; value: unknown };
   /** Mirror of every live clip in the vault, plus the outbox's clips. */
   clips: { key: string; value: Clip; indexes: { createdAt: number } };
-  /** Scan cache for image files, by vault path. */
+  /** Scan cache for media files, by vault path. */
   files: { key: string; value: FileEntry };
-  /** Display copies of large or unusual images, by SHA-256. */
+  /** Display copies of large or unusual images, and video posters, by SHA-256. */
   thumbs: { key: string; value: { sha256: string; blob: Blob } };
   /** Search vectors (or failures) per clip id. */
   index: { key: string; value: IndexEntry };

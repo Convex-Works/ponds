@@ -1,6 +1,7 @@
 // The vault's on-disk format (docs/vault.md): where things live, and
 // `clip.json` / `vault.json` reading and writing. Pure, no file system access.
 
+import { isVideoPath } from '../shared/media';
 import type { Clip, ClipKind, Rect } from '../shared/types';
 
 export const PONDS_DIR = '.ponds';
@@ -33,7 +34,7 @@ export interface ParsedClip {
   raw: Record<string, unknown>;
 }
 
-const KINDS: readonly ClipKind[] = ['element', 'region', 'page', 'image', 'file'];
+const KINDS: readonly ClipKind[] = ['element', 'region', 'page', 'image', 'video', 'recording', 'file'];
 const HASH = /^[a-f0-9]{64}$/;
 
 type Json = Record<string, any>;
@@ -79,6 +80,8 @@ export function parseClip(text: string): ParsedClip {
   const media = raw.media;
   if (!object(media) || !validPath(media.path) || !string(media.sha256) || !HASH.test(media.sha256) ||
     !number(media.size) || !number(media.width) || !number(media.height)) fail('media');
+  const video = isVideoPath(media.path);
+  if (video && !number(media.duration)) fail('media.duration');
   if (!string(raw.note)) fail('note');
 
   const clip: Omit<Clip, 'content'> = {
@@ -89,6 +92,7 @@ export function parseClip(text: string): ParsedClip {
     note: raw.note,
     media: { path: media.path, sha256: media.sha256, size: media.size, width: media.width, height: media.height },
   };
+  if (video) clip.media.duration = media.duration;
 
   if (raw.source !== undefined) {
     const s = raw.source;
@@ -207,6 +211,9 @@ export const EXTENSIONS: Record<string, string> = {
   'image/bmp': 'bmp',
   'image/x-icon': 'ico',
   'image/vnd.microsoft.icon': 'ico',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
 };
 
 const MAX_NAME = 80;
@@ -245,7 +252,7 @@ export function newClipPath(title: string, createdAt: number, extension: string)
 
 /** `Clips/photo.jpg` for a dropped file, keeping its name where it is safe. */
 export function droppedFilePath(fileName: string, extension: string): string {
-  const base = safeFileName(fileName.replace(/\.[a-z0-9]{1,5}$/i, '')) || 'Image';
+  const base = safeFileName(fileName.replace(/\.[a-z0-9]{1,5}$/i, '')) || 'Clip';
   return `${NEW_CLIPS_DIR}/${base}.${extension}`;
 }
 

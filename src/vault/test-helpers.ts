@@ -192,15 +192,24 @@ export function imageBytes(width = 100, height = 80, salt = 'a', type = 'image/p
   return new Blob([`img:${width}x${height}:${salt}`], { type });
 }
 
-/** Decodes `imageBytes`; throws for anything else, like createImageBitmap on a broken file. */
-export async function fakeDecode(blob: Blob): Promise<{ width: number; height: number }> {
-  const match = /^img:(\d+)x(\d+):/.exec(await blob.text());
+/** Fake video bytes for the injected decoder: `vid:<w>x<h>:<seconds>:<anything>`. */
+export function videoBytes(width = 1280, height = 720, duration = 4, salt = 'a', type = 'video/mp4'): Blob {
+  return new Blob([`vid:${width}x${height}:${duration}:${salt}`], { type });
+}
+
+/** Decodes `imageBytes` and `videoBytes`; throws for anything else, like createImageBitmap on a broken file. */
+export async function fakeDecode(blob: Blob): Promise<{ width: number; height: number; duration?: number }> {
+  const text = await blob.text();
+  const video = /^vid:(\d+)x(\d+):([\d.]+):/.exec(text);
+  if (video) return { width: Number(video[1]), height: Number(video[2]), duration: Number(video[3]) };
+  const match = /^img:(\d+)x(\d+):/.exec(text);
   if (!match) throw new DOMException('Undecodable', 'InvalidStateError');
   return { width: Number(match[1]), height: Number(match[2]) };
 }
 
-export async function fakeDisplayCopy(_blob: Blob, width: number, height: number): Promise<Blob> {
-  return new Blob([`thumb:${width}x${height}`], { type: 'image/webp' });
+/** `thumb:<w>x<h>` for an image's display copy, `poster:<w>x<h>` for a video's. */
+export async function fakeDisplayCopy(_blob: Blob, width: number, height: number, type = ''): Promise<Blob> {
+  return new Blob([`${type.startsWith('video/') ? 'poster' : 'thumb'}:${width}x${height}`], { type: 'image/webp' });
 }
 
 export function clip(overrides: Partial<Clip> = {}): Clip {
@@ -224,8 +233,8 @@ export async function outboxEntry(
   extra: Partial<OutboxEntry> = {},
 ): Promise<OutboxEntry> {
   const { sha256 } = await import('../shared/sha256');
-  const { width, height } = await fakeDecode(image);
+  const decoded = await fakeDecode(image);
   const { path = 'Clips/2026-11-03 Pricing.png', ...rest } = overrides;
-  const c = clip({ ...rest, media: { path, sha256: await sha256(image), size: image.size, width, height } });
+  const c = clip({ ...rest, media: { path, sha256: await sha256(image), size: image.size, ...decoded } });
   return { id: c.id, clip: c, media: image, queuedAt: c.createdAt, ...extra };
 }

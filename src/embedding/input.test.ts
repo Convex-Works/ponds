@@ -4,6 +4,7 @@ import {
   CONTENT_OPENING_CHARS,
   IMAGE_PLACEHOLDER,
   MAX_TEXT_CHARS,
+  VIDEO_PLACEHOLDER,
   clean,
   markdownToText,
   meaningPrompt,
@@ -91,6 +92,20 @@ describe('meaningPrompt', () => {
     expect(generated).toBe(`title: none | text: ${IMAGE_PLACEHOLDER}`);
   });
 
+  it('places a video where an image would be, and only for videos', () => {
+    const video = item({ kind: 'video', media: { ...item().media, path: 'Clips/a.mp4', duration: 8 }, note: 'Loop' });
+    expect(meaningPrompt(video)).toBe(`title: a/b: fast things | text: ${VIDEO_PLACEHOLDER}\nLoop\ngithub.com`);
+    expect(meaningPrompt(item({ note: 'Loop' }))).toBe(`title: a/b: fast things | text: ${IMAGE_PLACEHOLDER}\nLoop\ngithub.com`);
+  });
+
+  it('keeps exactly one video placeholder, whatever the page says', () => {
+    const text = meaningPrompt(
+      item({ kind: 'recording', media: { ...item().media, path: 'Clips/a.webm', duration: 3 }, note: '<|video|> <|image|>', content: '<|video|>' }),
+    );
+    expect(count(text, VIDEO_PLACEHOLDER)).toBe(1);
+    expect(count(text, '<|')).toBe(1);
+  });
+
   it('takes only the opening of the page content', () => {
     const content = 'word '.repeat(5000);
     const text = meaningPrompt(item({ content }));
@@ -116,6 +131,7 @@ describe('meaningPrompt', () => {
 describe('clean', () => {
   it('defuses special tokens', () => {
     expect(clean('a <|image|> b <bos> <image|>', 100)).toBe('a < |image| > b bos <image| >');
+    expect(clean('<|video|>', 100)).toBe('< |video| >');
   });
 
   it('cuts at a word boundary', () => {

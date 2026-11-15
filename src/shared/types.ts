@@ -14,9 +14,11 @@ export interface Rect {
  * - `region`: a rectangle dragged on the page
  * - `page`: the whole visible page, clipped from the popup, or a card for an X post with no pictures
  * - `image`: an image saved from a page with "Save Image to Ponds", or a picture from an X post, fetched at full size
- * - `file`: any other image in the vault (dropped onto the library or added in Finder)
+ * - `video`: a video saved from a page or an X post, its original file fetched as is
+ * - `recording`: an area of a tab recorded as video by Ponds
+ * - `file`: any other image or video in the vault (dropped onto the library or added in Finder)
  */
-export type ClipKind = 'element' | 'region' | 'page' | 'image' | 'file';
+export type ClipKind = 'element' | 'region' | 'page' | 'image' | 'video' | 'recording' | 'file';
 
 /** What we know about the page a clip came from. */
 export interface PageMeta {
@@ -67,7 +69,7 @@ export interface PageExtract {
   content: string;
 }
 
-/** The clip's media file in the vault. */
+/** The clip's media file in the vault: an image, or a video when its extension says so (shared/media.ts `isVideoPath`). */
 export interface ClipMedia {
   /** Vault-relative, `/`-separated, e.g. `Clips/2026-11-03 Pricing.webp`. */
   path: string;
@@ -77,6 +79,8 @@ export interface ClipMedia {
   size: number;
   width: number;
   height: number;
+  /** Videos only: length in seconds. */
+  duration?: number;
 }
 
 /**
@@ -93,7 +97,7 @@ export interface CaptureGeometry {
 }
 
 /**
- * A clip: one image in the vault and what Ponds knows about it. On disk it is
+ * A clip: one image or video in the vault and what Ponds knows about it. On disk it is
  * `.ponds/clips/<id>/clip.json` (+ `page.md`, `viewport.webp`); see
  * docs/vault.md. In the browser it is mirrored in IndexedDB for listing and search.
  */
@@ -109,7 +113,7 @@ export interface Clip {
   media: ClipMedia;
   /** The page it came from. Absent for `file` clips. */
   source?: PageMeta;
-  /** `image` clips: the original file's URL (`data:` when it was inline). */
+  /** `image` and `video` clips: the original file's URL (`data:` when it was inline). */
   mediaUrl?: string;
   context?: ElementContext;
   anchor?: Anchor;
@@ -142,12 +146,17 @@ export interface OutboxEntry {
   clip: Clip;
   /** The bytes of `clip.media`. */
   media: Blob;
+  /**
+   * Videos: a WebP still for the grid. Never written to the folder: once the
+   * clip is, it becomes the clip's display copy (`thumbs`).
+   */
+  poster?: Blob;
   /** `element`/`region` clips: the full screenshot. */
   viewport?: Blob;
   queuedAt: number;
 }
 
-/** What a scan learned about an image file, so it isn't hashed again while unchanged. */
+/** What a scan learned about a media file, so it isn't hashed again while unchanged. 0×0 when it can't be decoded. */
 export interface FileEntry {
   path: string;
   size: number;
@@ -155,6 +164,8 @@ export interface FileEntry {
   sha256: string;
   width: number;
   height: number;
+  /** Videos only, in seconds. */
+  duration?: number;
 }
 
 /** The chosen vault folder. */

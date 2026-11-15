@@ -1,11 +1,13 @@
-// Loads EmbeddingGemma 2 on WebGPU and turns images and text into vectors.
-// Runs in the offscreen document. One model instance, loaded once.
+// Loads EmbeddingGemma 2 on WebGPU and turns images, videos and text into
+// vectors. Runs in the offscreen document. One model instance, loaded once.
 //
 // Transformers.js API (4.3.x, EmbeddingGemma2Processor / EmbeddingGemma2Model):
 //   processor(text | text[] | null, images?, audio?, videos?) → model inputs
 //   (await model(inputs)).sentence_embedding → Tensor [batch, 768], mean-pooled, L2-normalised
 //   image alone:      processor(null, [[image]])
 //   image + text:     processor(['… <|image|> …'], [[image]])
+//   video alone:      processor(null, null, null, [video])     (RawVideo of RawImage frames)
+//   video + text:     processor(['… <|video|> …'], null, null, [video])
 //   text only:        processor(['task: search result | query: …'])
 
 import {
@@ -14,6 +16,7 @@ import {
   AutoProcessor,
   ModelRegistry,
   RawImage,
+  RawVideo,
   type PreTrainedModel,
   type Processor,
   type ProgressInfo,
@@ -28,8 +31,11 @@ import {
   MODEL_REVISION,
   modelKey,
   pickDtype,
+  VIDEO_FRAMES,
   type ModelDtype,
 } from '@/shared/model';
+import { isVideoClip } from '@/shared/clip';
+import { videoFrames } from '@/shared/video';
 import { configureRuntime } from './runtime';
 import { meaningPrompt, queryPrompt } from './input';
 import type { Clip } from '@/shared/types';
@@ -257,10 +263,19 @@ export interface ClipEmbedding {
   meaning: Float32Array;
 }
 
-/** Both vectors for a clip: its image alone, and the image with its text. Loads the model if needed. */
-export async function embedItem(clip: Clip, imageBlob: Blob): Promise<ClipEmbedding> {
+/** Both vectors for a clip: its image or video alone, and with its text. `media` is the clip's file. Loads the model if needed. */
+export async function embedItem(clip: Clip, media: Blob): Promise<ClipEmbedding> {
   const { key } = await ensureLoaded(true);
-  const image = await RawImage.fromBlob(imageBlob);
+  if (isVideoClip(clip)) {
+    const frames = (await videoFrames(media, VIDEO_FRAMES.visual)).map((f) => new RawImage(f.data, f.width, f.height, 4));
+    const n = Math.min(VIDEO_FRAMES.meaning, frames.length);
+    const fewer = Array.from({ length: n }, (_, i) => frames[Math.round((i * (frames.length - 1)) / Math.max(1, n - 1))]!);
+    const duration = clip.media.duration ?? 0;
+    const visual = await run(null, new RawVideo(frames, duration));
+    const meaning = await run(meaningPrompt(clip), new RawVideo(fewer, duration));
+    return { key, visual, meaning };
+  }
+  const image = await RawImage.fromBlob(media);
   const visual = await run(null, image);
   const meaning = await run(meaningPrompt(clip), image);
   return { key, visual, meaning };
@@ -281,9 +296,15 @@ export async function embedQuery(query: string): Promise<Float32Array> {
   return vector;
 }
 
-async function run(text: string | null, image: RawImage | null): Promise<Float32Array> {
+async function run(text: string | null, media: RawImage | RawVideo | null): Promise<Float32Array> {
   const { model, processor } = await ensureLoaded(true);
-  const inputs = image ? await processor(text === null ? null : [text], [[image]]) : await processor([text]);
+  const texts = text === null ? null : [text];
+  const inputs =
+    media instanceof RawVideo
+      ? await processor(texts, null, null, [media])
+      : media
+        ? await processor(texts, [[media]])
+        : await processor(texts);
   const output = await model(inputs);
   const tensor = output.sentence_embedding as Tensor;
   const data = tensor.type === 'float32' ? tensor.data : tensor.to('float32').data;

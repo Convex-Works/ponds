@@ -73,6 +73,14 @@ export const EMBEDDING_DIM = 768;
 export const IMAGE_SOFT_TOKENS = 280;
 
 /**
+ * Frames the model sees of a video clip, spread across it. Each costs the
+ * video processor's 140 soft tokens plus 2, so the visual vector's 16 frames
+ * (~2,270 tokens) and the meaning vector's 6 with up to ~1,500 text tokens
+ * both stay under the ~2,700 a WebGPU batch takes. The 6 are drawn from the 16.
+ */
+export const VIDEO_FRAMES = { visual: 16, meaning: 6 } as const;
+
+/**
  * Identifies the vectors a model setup produces, stored as
  * `Item.embedding.model` and `ItemVectors.model`. Items whose key differs from
  * the running one are re-embedded.

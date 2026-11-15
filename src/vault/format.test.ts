@@ -22,6 +22,17 @@ describe('clip.json', () => {
     expect(parseClip(text).clip).toEqual(record);
   });
 
+  it('round-trips a video with its duration', () => {
+    const video: Clip = { ...clip, kind: 'recording', capture: undefined, media: { ...clip.media, path: 'Clips/a.mp4', duration: 12.5 } };
+    const { content: _, capture: __, ...record } = video;
+    expect(parseClip(serializeClip(video)).clip).toEqual(record);
+  });
+
+  it('gives an image no duration', () => {
+    const raw = JSON.parse(serializeClip(clip));
+    expect(parseClip(JSON.stringify({ ...raw, media: { ...raw.media, duration: 3 } })).clip.media).toEqual(clip.media);
+  });
+
   it('keeps fields it does not know', () => {
     const raw = { ...JSON.parse(serializeClip(clip)), tags: ['blue'], 'x-other-app': { rating: 4 } };
     const { clip: parsed, raw: kept } = parseClip(JSON.stringify(raw));
@@ -35,6 +46,8 @@ describe('clip.json', () => {
     ['a newer version', serializeClip(clip).replace('"version": 1', '"version": 2')],
     ['a path leaving the vault', serializeClip({ ...clip, media: { ...clip.media, path: '../x.webp' } })],
     ['a bad hash', serializeClip({ ...clip, media: { ...clip.media, sha256: 'xyz' } })],
+    ['a video without a duration', serializeClip({ ...clip, media: { ...clip.media, path: 'Clips/a.webm' } })],
+    ['an unknown kind', serializeClip(clip).replace('"element"', '"gif"')],
   ])('rejects %s', (_, text) => expect(() => parseClip(text)).toThrow(ClipFormatError));
 });
 

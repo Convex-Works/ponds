@@ -27,6 +27,12 @@ describe('buildClip', () => {
     expect(clip.mediaUrl).toBe('https://cdn.example/hero.jpg');
   });
 
+  it('keeps a video’s duration with its file', () => {
+    const clip = buildClip({ ...input, kind: 'video', media: { ...media, type: 'video/mp4', duration: 4.2 } });
+    expect(clip.media).toMatchObject({ path: 'Clips/2026-11-03 Pricing – Linear.mp4', duration: 4.2 });
+    expect(Object.keys(buildClip(input).media)).not.toContain('duration');
+  });
+
   it('falls back to a saved image’s file name, then the site', () => {
     const untitled = { ...input, kind: 'image' as const, tabTitle: '' };
     expect(buildClip({ ...untitled, mediaUrl: 'https://cdn.example/a/blue%20chair.png' }).media.path).toBe(
@@ -42,8 +48,9 @@ describe('buildClip', () => {
     expect(Object.keys(clip)).not.toContain('capture');
   });
 
-  it('refuses a type it has no extension for', () => {
+  it('refuses a type it has no extension for, and a video without its duration', () => {
     expect(() => buildClip({ ...input, media: { ...media, type: 'image/svg+xml' } })).toThrow();
+    expect(() => buildClip({ ...input, kind: 'video', media: { ...media, type: 'video/mp4' } })).toThrow();
   });
 });
 

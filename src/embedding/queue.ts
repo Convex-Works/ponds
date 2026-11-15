@@ -103,7 +103,7 @@ async function pass(skipped: Set<string>): Promise<boolean> {
 
 /**
  * Indexes one clip: `indexed` (vectors or a failure stored), `unreadable`
- * (its image can't be read right now) or `changed` (edited or deleted while
+ * (its file can't be read right now) or `changed` (edited or deleted while
  * it was being embedded; nothing stored).
  */
 async function indexOne(clip: Clip): Promise<'indexed' | 'unreadable' | 'changed'> {

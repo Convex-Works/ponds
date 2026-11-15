@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { sha256 } from '../shared/sha256';
 import { serializeClip } from './format';
-import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry } from './test-helpers';
+import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
 
@@ -27,11 +27,10 @@ async function load() {
   return { ...db, run, emit: vi.mocked(emit) };
 }
 
-/** A record on disk for an image already in the vault, plus any extra fields. */
+/** A record on disk for a file already in the vault, plus any extra fields. */
 async function writeRecord(id: string, path: string, extra: Record<string, unknown> = {}, overrides = {}) {
   const file = vault.get(path)!;
-  const { width, height } = await fakeDecode(file);
-  const record = clip({ id, media: { path, sha256: await sha256(file), size: file.size, width, height }, ...overrides });
+  const record = clip({ id, media: { path, sha256: await sha256(file), size: file.size, ...(await fakeDecode(file)) }, ...overrides });
   vault.put(`.ponds/clips/${id}/clip.json`, serializeClip(record, extra));
   return record;
 }
@@ -264,6 +263,42 @@ describe('scan', () => {
     vault.delete('big.png');
     await run();
     expect(await getThumb(big.media.sha256)).toBeUndefined();
+  });
+
+  it('turns a video into a clip with its length, and gives it a poster', async () => {
+    const { run, listClips, getThumb, allFileEntries } = await load();
+    vault.put('reel/Turntable.mov', videoBytes(1080, 1920, 7.5, 'mov', 'video/quicktime'));
+    await run();
+    const [video] = await listClips();
+    expect(video).toMatchObject({ kind: 'file', media: { path: 'reel/Turntable.mov', width: 1080, height: 1920, duration: 7.5 } });
+    expect(await vault.json(`.ponds/clips/${video!.id}/clip.json`)).toMatchObject({ media: { duration: 7.5 } });
+    expect(await (await getThumb(video!.media.sha256))?.text()).toBe('poster:1080x1920');
+    expect((await allFileEntries())[0]).toMatchObject({ path: 'reel/Turntable.mov', duration: 7.5 });
+  });
+
+  it('keeps a moved video’s length, and picks up an edited one’s', async () => {
+    const { run, getClip } = await load();
+    vault.put('a.mp4', videoBytes(640, 360, 3, 'a'));
+    await writeRecord('c1', 'a.mp4');
+    vault.move('a.mp4', 'b.mp4');
+    await run();
+    expect((await getClip('c1'))?.media).toMatchObject({ path: 'b.mp4', duration: 3 });
+
+    vault.put('b.mp4', videoBytes(640, 360, 9, 'trimmed'));
+    await run();
+    expect((await getClip('c1'))?.media).toMatchObject({ path: 'b.mp4', duration: 9 });
+  });
+
+  it('leaves out videos too large to hash, and videos that don’t decode', async () => {
+    vi.doMock('../shared/media', async (actual) => ({ ...(await actual<typeof import('../shared/media')>()), MAX_VIDEO_BYTES: 64 }));
+    const { run, listClips, allFileEntries } = await load();
+    vault.put('long.webm', videoBytes(640, 360, 600, 'x'.repeat(64), 'video/webm'));
+    vault.put('broken.mp4', 'not a video');
+    vault.put('short.webm', videoBytes(640, 360, 2, 's', 'video/webm'));
+    await run();
+    expect((await listClips()).map((c) => c.media.path)).toEqual(['short.webm']);
+    expect((await allFileEntries()).map((e) => e.path).sort()).toEqual(['broken.mp4', 'short.webm']);
+    vi.doUnmock('../shared/media');
   });
 
   it('removes trash older than 30 days', async () => {

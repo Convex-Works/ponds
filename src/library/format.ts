@@ -27,7 +27,15 @@ export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'media'>): stri
   return clip.source?.domain ?? '';
 }
 
-/** "4032 × 3024 · 3.1 MB · JPEG" for an image file. */
+/** "0:12", "4:05", "1:02:03": a video's length. */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(1, Math.round(seconds));
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** "4032 × 3024 · 3.1 MB · JPEG" for a media file. */
 export function fileSummary(width: number, height: number, bytes: number, format: string): string {
   const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${width} × ${height} · ${size} · ${format}`;

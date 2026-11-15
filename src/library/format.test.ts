@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Clip } from '../shared/types';
-import { clipLabel, folderOf, formatBytes, formatCount, formatNumber, formatShortcut, shortcutKeys, isMacPlatform, relativeTime, sourceLabel } from './format';
+import { clipLabel, folderOf, formatBytes, formatDuration, formatCount, formatNumber, formatShortcut, shortcutKeys, isMacPlatform, relativeTime, sourceLabel } from './format';
 
 describe('formatShortcut', () => {
   it('spells the manifest default for macOS', () => {
@@ -97,4 +97,13 @@ describe('formatCount', () => {
     expect(formatCount(5000, 'image', 'images', 'de')).toBe('5.000 images');
     expect(formatNumber(1234567, 'de')).toBe('1.234.567');
   });
+});
+
+describe('formatDuration', () => {
+  it.each([
+    [0.3, '0:01'],
+    [12.4, '0:12'],
+    [245, '4:05'],
+    [3723, '1:02:03'],
+  ])('%s seconds is %s', (seconds, text) => expect(formatDuration(seconds)).toBe(text));
 });

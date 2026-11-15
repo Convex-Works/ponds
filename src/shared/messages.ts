@@ -56,7 +56,7 @@ export interface VaultStatus {
 
 /**
  * Indexing work in progress, or null when there is none. `scanning`: reading
- * images in the folder that Ponds hasn't seen before (`done` of `total`
+ * files in the folder that Ponds hasn't seen before (`done` of `total`
  * hashed; `total` 0 while a folder seen for the first time is listed);
  * routine scans that read nothing new don't report. `embedding`:
  * computing search vectors, `done` of `total` clips are indexed.

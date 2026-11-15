@@ -6,7 +6,7 @@
 // (the context-menu click grants activeTab for it). Anything else returns
 // null and the caller falls back to a screenshot.
 
-import { imageTypeOf } from '@/shared/image';
+import { imageTypeOf } from '@/shared/media';
 
 const TIMEOUT_MS = 12_000;
 const MAX_BYTES = 40 * 1024 * 1024;
