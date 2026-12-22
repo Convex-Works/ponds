@@ -65,14 +65,17 @@ function time(v: unknown): number {
 
 /** Reads a `clip.json`. Throws `ClipFormatError` when it isn't a valid version-1 record. */
 export function parseClip(text: string): ParsedClip {
-  let raw: unknown;
+  let json: unknown;
   try {
-    raw = JSON.parse(text);
+    json = JSON.parse(text);
   } catch {
     throw new ClipFormatError('Not valid JSON');
   }
-  if (!object(raw) || raw.format !== CLIP_FORMAT) throw new ClipFormatError('Not a Ponds clip record');
-  if (raw.version !== CLIP_VERSION) throw new ClipFormatError(`Unsupported version ${String(raw.version)}`);
+  if (!object(json) || json.format !== CLIP_FORMAT) throw new ClipFormatError('Not a Ponds clip record');
+  if (json.version !== CLIP_VERSION) throw new ClipFormatError(`Unsupported version ${String(json.version)}`);
+  // Ponds 0.1.0's names, from before a clip could be a video. The next edit writes the current ones.
+  const { image, imageUrl, ...rest } = json;
+  const raw = json.media === undefined && image !== undefined ? { ...rest, media: image, mediaUrl: imageUrl } as Json : json;
   const fail = (what: string): never => {
     throw new ClipFormatError(`Invalid ${what}`);
   };

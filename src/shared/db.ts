@@ -22,14 +22,26 @@ interface PondsDB extends DBSchema {
 }
 
 const DB_NAME = 'ponds-cache';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const VAULT_KEY = 'vault';
 
 let opening: Promise<IDBPDatabase<PondsDB>> | undefined;
 
 export function db(): Promise<IDBPDatabase<PondsDB>> {
   opening ??= openDB<PondsDB>(DB_NAME, DB_VERSION, {
-    upgrade(database) {
+    async upgrade(database, oldVersion, _newVersion, tx) {
+      if (oldVersion === 1) {
+        // Ponds 0.1.0 called a clip's media its image. Clips still queued exist nowhere else.
+        const renamed = ({ image, imageUrl, ...clip }: any): Clip =>
+          image ? { ...clip, media: image, ...(imageUrl === undefined ? {} : { mediaUrl: imageUrl }) } : clip;
+        const clips = tx.objectStore('clips');
+        for (const clip of await clips.getAll()) await clips.put(renamed(clip));
+        const outbox = tx.objectStore('outbox');
+        for (const { image, ...entry } of (await outbox.getAll()) as any[]) {
+          await outbox.put({ ...entry, clip: renamed(entry.clip), media: image ?? entry.media });
+        }
+        return;
+      }
       database.createObjectStore('meta');
       const clips = database.createObjectStore('clips', { keyPath: 'id' });
       clips.createIndex('createdAt', 'createdAt');

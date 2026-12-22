@@ -56,8 +56,9 @@ Decisions a change must not undo by accident:
    root), and Defuddle is injected separately, after the screenshot.
 6. The model runs in the offscreen document. ONNX Runtime ships inside the extension, since MV3
    forbids remote code, and the weights are pinned to a commit in `src/shared/model.ts`.
-7. Nothing is released, so the vault format and the `ponds-cache` schema may be edited in place,
-   with no migrations or compatibility code. This ends with the first release.
+7. Ponds is in the Chrome Web Store and updates itself, so a change to the vault format or the
+   `ponds-cache` schema keeps reading what every release so far wrote. Try it on an install of the
+   last release. What no release has written may still be edited in place.
 
 ## Commits and PR titles
 

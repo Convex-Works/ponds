@@ -35,6 +35,14 @@ describe('clip.json', () => {
     expect(parseClip(JSON.stringify({ ...raw, media: { ...raw.media, duration: 3 } })).clip.media).toEqual(clip.media);
   });
 
+  it('reads a record from Ponds 0.1.0 and writes it with the current names', () => {
+    const { media, ...rest } = JSON.parse(serializeClip({ ...clip, mediaUrl: 'https://example.com/a.png' }));
+    const { mediaUrl, ...old } = rest;
+    const { clip: parsed, raw } = parseClip(JSON.stringify({ ...old, image: media, imageUrl: mediaUrl, tags: ['blue'] }));
+    expect(parsed).toMatchObject({ media: clip.media, mediaUrl: 'https://example.com/a.png' });
+    expect(JSON.parse(serializeClip(parsed, raw))).toEqual({ ...rest, media, tags: ['blue'] });
+  });
+
   it('keeps fields it does not know', () => {
     const raw = { ...JSON.parse(serializeClip(clip)), tags: ['blue'], 'x-other-app': { rating: 4 } };
     const { clip: parsed, raw: kept } = parseClip(JSON.stringify(raw));

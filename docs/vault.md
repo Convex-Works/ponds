@@ -95,6 +95,10 @@ This is the same posture as an Obsidian vault:
 | `anchor` | no | `element`: enough to find the element on the page again. |
 | `capture` | no | `element`/`region`: the image file is `crop`, cut from `viewport.webp` (`viewport` size, image pixels; `dpr` = image pixels per CSS pixel). `selection` is the picked area without padding, or `null`. |
 
+Ponds 0.1.0 wrote `media` and `mediaUrl` as `image` and `imageUrl`. Ponds reads
+those as the same fields, and writes the names above the next time it changes
+the record.
+
 The title of a clip is `source.title`, or, for `file` clips, the media file's
 name without its extension (so renaming the file renames the clip).
 
