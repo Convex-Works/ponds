@@ -14,7 +14,7 @@ import { mergeMeta, pageOf } from './capture/clip';
 import { cropBoxes } from './capture/crop';
 import { addToOutbox, type Draft, type QueuedMedia } from './capture/outbox';
 import { canCapture, cantCaptureHere } from './capture/pages';
-import { captureErrorMessage, captureViewport, encodeWebp } from './capture/screenshot';
+import { captureErrorMessage, captureViewport, decodeViewport, encodeWebp } from './capture/screenshot';
 import { fetchImage, type FetchedImage } from './capture/fetch-image';
 import { fetchVideo } from './capture/fetch-video';
 
@@ -53,8 +53,8 @@ export function setupCapture(): void {
     'capture/start': async ({ tabId }) => {
       await startSelection(await browser.tabs.get(tabId));
     },
-    'capture/save': (message, sender) => saveSelection(message, sender),
-    'capture/page': ({ tabId, note }) => savePage(tabId, note),
+    'capture/save': (message, sender) => saveScreenshot(sender.tab, message),
+    'capture/page': (_, sender) => savePage(sender.tab?.id),
     'capture/image': (message, sender) => saveImage(message, sender),
     'capture/video': (message, sender) => saveVideo(message, sender),
     'clip/saving': async ({ id }) =>
@@ -62,14 +62,11 @@ export function setupCapture(): void {
     'capture/record': (message, sender) => startRecording(message, sender),
     'capture/record/stop': ({ save }, sender) => stopRecording(save, sender),
     'clip/note': ({ id, note }) => setNote(id, note),
-    'page/extract': async ({ tabId }) => {
-      const tab = await browser.tabs.get(tabId);
-      return canCapture(tab.url) ? extract(tabId) : null;
-    },
     'library/open': ({ clipId }) => openLibrary(clipId),
   });
 
   // Only tabs.sendMessage reaches the selector, so the offscreen document's news goes through here.
+  on('event/recording-stopped', (event) => emitToTab(event.tabId, 'event/recording-stopped', event));
   on('event/recording-ended', (event) => {
     emitToTab(event.tabId, 'event/recording-ended', event);
     if (event.result.ok) void finishRecorded(event.tabId, event.result.id);
@@ -114,7 +111,7 @@ export function queue(draft: Draft, media: QueuedMedia, viewport?: Blob): Promis
   return addToOutbox(draft, media, kickVault, viewport);
 }
 
-/** Saves still running after their request answered (`capture/image`, `capture/video`); notes and `clip/saving` wait for them. */
+/** A capture can show its panel as soon as the pixels are safe. Only `clip/saving` confirms storage. */
 const saving = new Map<string, Promise<SaveResult>>();
 
 function keepSaving(id: string, save: Promise<SaveResult>): void {
@@ -122,38 +119,48 @@ function keepSaving(id: string, save: Promise<SaveResult>): void {
   void save.finally(() => saving.delete(id));
 }
 
-async function saveSelection(
-  message: RequestMessage<'capture/save'>,
-  sender: Browser.runtime.MessageSender,
-): Promise<SaveResult> {
-  const tab = sender.tab;
+async function saveScreenshot(tab: Browser.tabs.Tab | undefined, selection?: CropInput): Promise<SaveResult> {
   if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
-
-  let bitmap: ImageBitmap;
+  const tabId = tab.id;
+  let png: string;
   try {
-    bitmap = await captureViewport(tab.windowId);
+    png = await captureViewport(tab.windowId);
   } catch (error) {
     console.warn('[ponds] captureVisibleTab failed', error);
     return { ok: false, error: captureErrorMessage(error) };
   }
 
-  try {
-    const stored = await storeCrop(uuidv7(), tab, bitmap, message);
-    if (!stored.ok) return stored;
-    // The selector is waiting, hidden: answer now, read the page afterwards.
-    void enrich(tab.id, stored.clip);
-    return { ok: true, id: stored.clip.id };
-  } catch (error) {
-    console.error('[ponds] saving failed', error);
-    return { ok: false, error: "Couldn't save. Try again." };
-  } finally {
-    bitmap.close();
-  }
+  const id = uuidv7();
+  const store = async (): Promise<SaveResult> => {
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await decodeViewport(png);
+      let clip: Clip;
+      if (selection) {
+        const stored = await storeCrop(id, tab, bitmap, selection);
+        if (!stored.ok) return stored;
+        clip = stored.clip;
+      } else {
+        clip = await queue(
+          { id, kind: 'page', createdAt: Date.now(), note: '', tabTitle: tab.title, source: pageOf(tab) },
+          { blob: await encodeWebp(bitmap), width: bitmap.width, height: bitmap.height },
+        );
+      }
+      void enrich(tabId, clip);
+      return { ok: true, id };
+    } catch (error) {
+      console.warn('[ponds] saving screenshot failed', error);
+      return { ok: false, error: "Couldn't save. Try again." };
+    } finally {
+      bitmap?.close();
+    }
+  };
+  keepSaving(id, store());
+  return { ok: true, id };
 }
 
 interface CropInput {
   kind: 'element' | 'region';
-  note: string;
   rect: Rect;
   viewport: { width: number; height: number };
   context: ElementContext;
@@ -174,7 +181,7 @@ async function storeCrop(id: string, tab: Browser.tabs.Tab, bitmap: ImageBitmap,
       id,
       kind: input.kind,
       createdAt: Date.now(),
-      note: input.note,
+      note: '',
       tabTitle: tab.title,
       source: pageOf(tab),
       context: input.context,
@@ -213,11 +220,7 @@ async function startMediaSave(tab: Browser.tabs.Tab, frameId: number, src: strin
   }
 }
 
-/**
- * Fetches the original image and, at the same time, screenshots the tab as a
- * fallback. Answers as soon as one of them is certain to give a clip: right
- * after the screenshot when there is one, so the note panel shows at once.
- */
+/** Only the fallback screenshot needs to finish before the comment panel can appear. */
 async function saveImage(message: RequestMessage<'capture/image'>, sender: Browser.runtime.MessageSender): Promise<SaveResult> {
   const tab = sender.tab;
   if (tab?.id === undefined || tab.windowId === undefined) return { ok: false, error: 'No page to clip.' };
@@ -225,17 +228,19 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
   // A screenshot only lines up with the rect in the top frame.
   const canCrop = message.rect !== null && (sender.frameId ?? 0) === 0;
   const fetching = fetchImage(message.src);
-  const shot = canCrop ? await captureViewport(tab.windowId).catch(() => null) : null;
+  const png = canCrop ? await captureViewport(tab.windowId).catch(() => null) : null;
 
   const id = uuidv7();
   const store = async (): Promise<Stored> => {
+    let shot: ImageBitmap | undefined;
     try {
       const fetched = await fetching;
       if (fetched) return { ok: true, clip: await storeFetched(id, tab, fetched, message) };
-      if (shot) return await storeCrop(id, tab, shot, { kind: 'element', note: '', rect: message.rect!, viewport: message.viewport, context: message.context, anchor: message.anchor });
+      if (png) shot = await decodeViewport(png);
+      if (shot) return await storeCrop(id, tab, shot, { kind: 'element', rect: message.rect!, viewport: message.viewport, context: message.context, anchor: message.anchor });
       return { ok: false, error: "Couldn't get this image. Try selecting it with the shortcut instead." };
     } catch (error) {
-      console.error('[ponds] saving the image failed', error);
+      console.warn('[ponds] saving the image failed', error);
       return { ok: false, error: "Couldn't save. Try again." };
     } finally {
       shot?.close();
@@ -247,7 +252,6 @@ async function saveImage(message: RequestMessage<'capture/image'>, sender: Brows
     return { ok: true, id };
   };
 
-  if (!shot) return finish(await store());
   keepSaving(id, store().then(finish));
   return { ok: true, id };
 }
@@ -306,7 +310,7 @@ async function saveVideo(message: RequestMessage<'capture/video'>, sender: Brows
           id,
           kind: 'video',
           createdAt: Date.now(),
-          note: message.note,
+          note: '',
           tabTitle: tab.title,
           source: pageOf(tab),
           mediaUrl: message.src,
@@ -356,7 +360,7 @@ async function startRecording(message: RequestMessage<'capture/record'>, sender:
       id: uuidv7(now),
       kind: 'recording',
       createdAt: now,
-      note: message.note,
+      note: '',
       tabTitle: tab.title,
       source: pageOf(tab),
       context: message.context,
@@ -385,7 +389,8 @@ async function finishRecorded(tabId: number, id: string): Promise<void> {
 }
 
 /** The popup's "Clip visible page": the viewport, uncropped, with the page's content. */
-async function savePage(tabId: number, note: string): Promise<SaveResult> {
+async function savePage(tabId?: number): Promise<SaveResult> {
+  if (tabId === undefined) return { ok: false, error: 'No page to clip.' };
   if (!(await vaultOrOnboarding())) return { ok: false, error: 'Choose a folder for your library first.' };
   const tab = await browser.tabs.get(tabId);
   if (!canCapture(tab.url) || tab.windowId === undefined) {
@@ -396,36 +401,7 @@ async function savePage(tabId: number, note: string): Promise<SaveResult> {
   // save another tab's pixels under this page's name.
   if (!tab.active) return { ok: false, error: 'Switch to the page you want to clip and try again.' };
 
-  let bitmap: ImageBitmap;
-  let extracted: PageExtract | null;
-  try {
-    [bitmap, extracted] = await Promise.all([captureViewport(tab.windowId), extract(tabId)]);
-  } catch (error) {
-    console.warn('[ponds] captureVisibleTab failed', error);
-    return { ok: false, error: captureErrorMessage(error) };
-  }
-
-  try {
-    const now = Date.now();
-    const clip = await queue(
-      {
-        id: uuidv7(now),
-        kind: 'page',
-        createdAt: now,
-        note,
-        tabTitle: tab.title,
-        source: mergeMeta(pageOf(tab), extracted?.meta),
-        content: extracted?.content ?? '',
-      },
-      { blob: await encodeWebp(bitmap), width: bitmap.width, height: bitmap.height },
-    );
-    return { ok: true, id: clip.id };
-  } catch (error) {
-    console.error('[ponds] saving the page failed', error);
-    return { ok: false, error: "Couldn't save. Try again." };
-  } finally {
-    bitmap.close();
-  }
+  return saveScreenshot(tab);
 }
 
 /**

@@ -17,13 +17,13 @@ release that the tag `v<version>` creates (`.forgejo/workflows/release.yaml`).
 **Description** (plain text, paste as is):
 
 ```text
-Ponds is a private visual library for what you find on the web. Press a shortcut, click what you want to keep, and it's saved as an image in a folder on your computer. Later, find it again by what it shows or what it's about.
+Ponds is a private visual library for what you find on the web. Press a shortcut, drag over an area and press Enter. It’s saved as an image in a folder on your computer. Later, find it again by what it shows or what it's about.
 
 CLIP ANYTHING
-• Press Ctrl+. (Control on a Mac too) on any page and point at an image, a paragraph or a whole section. ↑ widens the selection to what's around it. Drag to draw a box over anything else, such as a video.
-• Add a note if you like, then press Enter. Ponds keeps a picture of what you chose, the page it came from, and the page's text for search.
-• Right-click an image and choose Save Image to Ponds to keep the original at full size. Save Video to Ponds keeps a page's video file the same way.
-• Turn on recording in Settings, and after picking an area press Record to clip up to a minute of it as a video.
+• Press Ctrl+. (Control on a Mac too) and drag over an area. Press Space to switch to picking elements. ↑ widens the selection and ↓ narrows it.
+• Press Enter to save. Add a comment afterwards or press Esc to close.
+• Hover over an image or video in selection mode to save the original file, or use the right-click menu.
+• Turn on recording in Settings, then select an area and press Alt+Enter to record up to a minute. Press Alt+Enter again to save.
 • The toolbar button clips everything on screen, or opens your library.
 • Drop image files onto the library, or put them in the folder yourself.
 
@@ -130,7 +130,7 @@ single purpose, and isn't used to determine creditworthiness or for lending.
 No account or login is needed.
 
 1. After install, onboarding opens. Click "Choose a folder" and pick any empty folder. Search downloads its model in the background (up to 900 MB, needs WebGPU).
-2. Open any web page, for example https://en.wikipedia.org/wiki/The_Great_Wave_off_Kanagawa. Press Ctrl+. (Control+. on macOS), point at the picture, click it, type a note and press Enter.
+2. Open any web page, for example https://en.wikipedia.org/wiki/The_Great_Wave_off_Kanagawa. Press Ctrl+. (Control+. on macOS), drag over the picture and press Enter. Type a comment and press Enter again.
 3. Click the Ponds toolbar button and choose "Open library". The clip is there, and as an image file in the folder's Clips subfolder.
 4. Type a few words in the library's search box, such as "ocean wave". Results appear once the model has loaded.
 5. Optional: right-click an image on any page and choose "Save Image to Ponds".

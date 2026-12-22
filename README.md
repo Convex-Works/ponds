@@ -21,12 +21,13 @@ works while it downloads, and in browsers without WebGPU.
 
 ## Clip and search
 
-- Press `Ctrl+.` (Control on macOS too) on any page. Point at an element and
-  click it, or drag over an area. Press ↑ to widen the selection and ↓ to
-  narrow it.
-- Type a note if you want, and press Enter. Press ⌥↵ (Alt+Enter) instead to
-  record that area as a video, up to a minute, once recording is on in
-  Settings. On a video with its own file, ⌥↵ saves the file itself.
+- Press `Ctrl+.` (Control on macOS too), drag over an area and press Enter.
+  Space switches between drawing an area and picking an element. In element
+  mode, click to select, ↑ to widen and ↓ to narrow.
+- Hover over an image or video in selection mode to save the file directly.
+- Once recording is on in Settings, press Alt+Enter (⌥↵) to record the
+  selection for up to a minute. Press it again to save, or Alt+Esc to discard.
+- After saving, type a comment and press Enter, or press Esc to close.
 - Click the toolbar button to clip the whole visible page.
 - Right-click an image and choose **Save Image to Ponds** to keep the
   original at full size, or a video and choose **Save Video to Ponds**.

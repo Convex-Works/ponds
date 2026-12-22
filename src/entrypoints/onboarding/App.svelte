@@ -65,8 +65,8 @@
       Clip anything you see on the web.
     </h1>
     <p class="mt-5 max-w-[56ch] text-[16px] leading-[1.55] text-muted">
-      Press {#if shortcut}<ShortcutKeys {shortcut} size="sm" />{:else}{keysText}{/if} on any page, then click what you
-      want to keep. Find it later by what it shows or what it’s about.
+      Press {#if shortcut}<ShortcutKeys {shortcut} size="sm" />{:else}{keysText}{/if} on any page, drag over an area
+      and press Enter. Find it later by what it shows or what it’s about.
     </p>
   </div>
 
@@ -138,7 +138,7 @@
 
     <Section title="Start">
       {#if hasFolder}
-        <p class="max-w-[60ch] text-ink">Try it on any page: press {keysText} and click something.</p>
+        <p class="max-w-[60ch] text-ink">Press {keysText} on any page, drag over an area and press Enter.</p>
         <div class="mt-4">
           <Button variant="primary" size="lg" onclick={openLibrary}>Open your library</Button>
         </div>

@@ -1,29 +1,23 @@
-// Selection mode: highlight on hover, click to pick an element, drag for a
-// rectangle, then a small composer for the note, which saves a still or
-// starts recording the area (the offscreen document records; here only a
-// frame around the area and a bar, both outside it so they aren't in the
-// video). Plain DOM, one host element with a closed shadow root, no framework.
-//
-// Event handling follows visual-comments (MIT, Convex Works): the overlay
-// takes no pointer events, so the wheel scrolls the page as usual, and
-// capture-phase listeners on the window keep presses and clicks from
-// reaching the page while selection mode is on.
+// Drag for an area. Space toggles element picking. Only the selection and
+// recording controls intercept the page, and both leave before commenting.
 
 import { LONG_VIDEO_SECONDS, LONG_VIDEO_WARNING, MAX_RECORDING_SECONDS } from '@/shared/media';
 import { on as onEvent, request, type SaveResult } from '@/shared/messages';
 import type { Anchor, ElementContext, Rect } from '@/shared/types';
-import { elementAnchor, elementContext, regionContext, videoFile } from './context';
+import { elementAnchor, elementContext, regionContext } from './context';
 import { barSpot, clock } from './recording';
-import { BACKDROP_CSS, HOST_STYLE, PAGE_CSS, SHADOW_CSS } from './styles';
-import { elementBox, remeasure, targetAt, targetOf, widen, type Target } from './target';
+import { saveMedia, visibleRect, type MediaElement } from './media';
+import { confirmSave, showNotePanel, swallowEscapeUp } from './note-panel';
+import { adopt, adoptPage, BACKDROP_CSS, HOST_STYLE, PAGE_CSS, SHADOW_CSS } from './styles';
+import { elementBox, mediaAt, remeasure, targetAt, targetOf, widen, type Target } from './target';
 
 /** Movement beyond this, in CSS pixels, turns a press into a drag. */
 const DRAG = 4;
 /** Wheel distance (px) per widen/narrow step with Alt held. */
 const WHEEL_STEP = 40;
-const TOAST_MS = 3200;
+const coordinate = new Intl.NumberFormat(navigator.language, { maximumFractionDigits: 0 });
 
-type Mode = 'selecting' | 'dragging' | 'composing' | 'saving' | 'recording' | 'done';
+type Mode = 'selecting' | 'dragging' | 'composing' | 'saving' | 'recording';
 
 type Picked =
   | { kind: 'element'; target: Target; inner: Target[] }
@@ -38,8 +32,7 @@ interface Press {
 }
 
 export interface Selector {
-  /** Whether selection mode is on (not just the "Saved" toast). */
-  readonly active: boolean;
+  readonly recording: boolean;
   /** Stops a recording and saves it. False when nothing is being recorded. */
   stopRecording(): boolean;
   destroy(): void;
@@ -59,28 +52,25 @@ export function startSelector(onGone: () => void): Selector {
   const size = div('size');
   const bar = div('bar');
   const composer = div('composer');
-  const note = document.createElement('textarea');
-  note.rows = 1;
-  note.placeholder = 'Add a note (optional)';
-  note.setAttribute('aria-label', 'Note');
-  note.spellcheck = true;
-  const meta = div('meta');
-  const what = span('what');
-  const keys = span('keys');
-  meta.append(what, keys);
-  const act = div('act');
-  const second = document.createElement('button');
-  second.type = 'button';
-  const info = span('len');
-  act.append(second, text('span', '⌥↵'), info);
-  const warn = div('warn');
-  warn.textContent = LONG_VIDEO_WARNING;
+  const cursor = div('cursor');
+  cursor.setAttribute('aria-hidden', 'true');
+  const readout = div('readout');
+  const actions = div('actions');
+  const recordButton = action('Record', /Mac/.test(navigator.platform) ? '⌥↵' : 'Alt+↵');
+  recordButton.setAttribute('aria-keyshortcuts', 'Alt+Enter');
+  const saveButton = action('Save', '↵');
+  saveButton.className = 'primary';
+  saveButton.setAttribute('aria-keyshortcuts', 'Enter');
+  actions.append(recordButton, saveButton);
   const err = div('err');
-  composer.append(note, meta, act, warn, err);
-  layer.append(box, hl, tag, size, composer, bar);
+  err.setAttribute('role', 'alert');
+  composer.append(actions, err);
+  const shortcut = div('shortcut');
+  const mediaButton = action('Save image');
+  shortcut.append(mediaButton);
+  layer.append(box, hl, tag, size, shortcut, composer, bar, cursor, readout);
   root.append(layer);
-  for (const el of [hl, tag, box, size, composer, warn, err]) el.hidden = true;
-  setBar('selecting');
+  for (const el of [hl, tag, box, size, shortcut, composer, err, cursor, readout]) el.hidden = true;
 
   (document.documentElement ?? document.body).append(host);
   try {
@@ -92,6 +82,7 @@ export function startSelector(onGone: () => void): Selector {
   }
   const backdropSheet = adoptPage(BACKDROP_CSS);
   let pageSheet: (() => void) | undefined;
+  let pageCursor = '';
 
   // ── State ──────────────────────────────────────────────────────────────
   let mode: Mode = 'selecting';
@@ -102,16 +93,16 @@ export function startSelector(onGone: () => void): Selector {
   let hoverBase: Element | undefined;
   let hoverInner: Target[] = [];
   let picked: Picked | undefined;
-  /** The file of the video the picked element holds: the second action saves it instead of recording. */
-  let file: ReturnType<typeof videoFile>;
-  let recording: { area: Rect; startedAt: number; timer: number; listeners: AbortController; stopping: boolean } | undefined;
-  let composerSize = { width: 300, height: 72 };
+  let elements = false;
+  let media: MediaElement | HTMLCanvasElement | undefined;
+  let recording: { area: Rect; timer: number; listeners: AbortController; stopping: boolean } | undefined;
+  let stopNotice: (() => void) | undefined;
+  let recordingPanel: ReturnType<typeof showNotePanel> | undefined;
   let wheelSum = 0;
   /** Alt was used for a step: its keyup mustn't reach the browser (on Windows it focuses the menu). */
   let altUsed = false;
   let wheelTimer = 0;
   let frame = 0;
-  let toastTimer = 0;
   let gone = false;
 
   const skip = (element: Element) => element === host;
@@ -143,22 +134,17 @@ export function startSelector(onGone: () => void): Selector {
   on('wheel', onWheel, { capture: true, passive: false, signal });
   on('keydown', onKeyDown);
   on('keyup', onKeyUp);
-  // A page's focus trap (a modal) would take focus back from the composer.
+  // Keep the page's focus trap away from the buttons.
   on('focusin', (event) => {
     if (fromUs(event)) event.stopImmediatePropagation();
   });
   on('resize', schedule, { passive: true, signal });
-  on('blur', () => {
-    if (mode === 'dragging') {
-      press = undefined;
-      mode = picked ? 'composing' : 'selecting';
-      schedule();
-    }
-  }, { signal });
+  on('blur', cancelPress, { signal });
+  on('pointercancel', cancelPress);
   on('pagehide', () => destroy(), { signal });
   document.addEventListener('scroll', schedule, { capture: true, passive: true, signal });
   document.documentElement.addEventListener('pointerleave', () => {
-    pointer = undefined;
+    pointer = media = undefined;
     if (mode === 'selecting') {
       hover = hoverBase = undefined;
       hoverInner = [];
@@ -175,31 +161,38 @@ export function startSelector(onGone: () => void): Selector {
     host.addEventListener(type, (event) => event.stopPropagation());
   }
 
-  note.addEventListener('keydown', onComposerKey);
-  second.addEventListener('click', () => void (file ? saveVideo() : record()));
-  note.addEventListener('input', () => {
-    err.hidden = true;
-    fitNote();
+  recordButton.addEventListener('click', () => void record());
+  saveButton.addEventListener('click', () => void save());
+  mediaButton.addEventListener('click', async () => {
+    if (!media || mode !== 'selecting') return;
+    const element = media;
+    if (element instanceof HTMLCanvasElement || (element instanceof HTMLVideoElement && !/^https?:/i.test(element.currentSrc || element.src))) {
+      const rect = visibleRect(element);
+      if (!rect) return;
+      compose({ kind: 'region', rect: toDocument(rect) });
+      return record();
+    }
+    destroy();
+    await saveMedia(element instanceof HTMLVideoElement ? 'video' : 'image', element.currentSrc || element.src, element);
   });
 
-  // ── First highlight, before the pointer has moved ──────────────────────
-  const hovered = document.querySelectorAll(':hover');
-  const under = hovered[hovered.length - 1];
-  if (under && under !== host) {
-    hover = targetOf(under, skip);
-    hoverBase = hover?.element;
-  }
+  const under = [...document.querySelectorAll(':hover')].at(-1);
+  if (under instanceof HTMLImageElement || under instanceof HTMLVideoElement || under instanceof HTMLCanvasElement) media = under;
+  hint();
   draw();
-  // The page-wide cursor rule restyles every element: after the first paint.
-  requestAnimationFrame(() => {
-    if (!gone && mode !== 'done') pageSheet = adoptPage(PAGE_CSS);
-  });
 
   // ── Pointer ────────────────────────────────────────────────────────────
-  function onPointerMove(event: PointerEvent) {
-    if (fromUs(event)) {
-      if (mode === 'selecting') pointer = undefined;
+  function cancelPress() {
+    press = undefined;
+    if (mode === 'dragging') {
+      mode = picked ? 'composing' : 'selecting';
       schedule();
+    }
+  }
+
+  function onPointerMove(event: PointerEvent) {
+    if (fromUs(event) && !press) {
+      cursor.hidden = readout.hidden = true;
       return;
     }
     pointer = { x: event.clientX, y: event.clientY };
@@ -211,17 +204,18 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   function onPointerDown(event: PointerEvent) {
-    if (fromUs(event) || mode === 'saving' || mode === 'done') return;
+    if (fromUs(event) || mode === 'saving') return;
     // Not prevented: that would only stop the compatibility mouse events,
     // whose own default (focus, text selection) is stopped on mousedown.
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
     pointer = { x: event.clientX, y: event.clientY };
     press = { ...pointer, scrollX, scrollY };
+    shortcut.hidden = true;
   }
 
   function onPointerUp(event: PointerEvent) {
-    if (fromUs(event)) return;
+    if (fromUs(event) && !press) return;
     event.stopImmediatePropagation();
     if (!press || event.button !== 0) return;
     pointer = { x: event.clientX, y: event.clientY };
@@ -239,21 +233,21 @@ export function startSelector(onGone: () => void): Selector {
       mode = picked ? 'composing' : 'selecting';
       return schedule();
     }
-    // A click: pick what is under the pointer now (keeping a widened hover).
+    if (!elements) return schedule();
     aim();
     if (hover) compose({ kind: 'element', target: hover, inner: hoverInner });
   }
 
   /** Presses and clicks on the page don't reach it while selecting. */
   function block(event: Event) {
-    if (fromUs(event) || mode === 'done') return;
+    if (fromUs(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
   function onWheel(event: WheelEvent) {
     // A plain wheel scrolls the page (and the composer) as usual.
-    if (!event.altKey || mode === 'saving' || mode === 'done' || mode === 'dragging') return;
+    if (!elements || !event.altKey || mode === 'saving' || mode === 'dragging') return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
@@ -271,56 +265,45 @@ export function startSelector(onGone: () => void): Selector {
 
   // ── Keys ───────────────────────────────────────────────────────────────
   function onKeyDown(event: KeyboardEvent) {
-    if (fromUs(event) || mode === 'saving' || mode === 'done') return;
-    if (event.ctrlKey || event.metaKey) return;
+    if (event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (mode === 'saving') {
+      if (event.key === 'Enter' || event.key === ' ') stop(event);
+      return;
+    }
     if (event.key === 'Escape') {
       stop(event);
-      if (mode === 'dragging') {
-        press = undefined;
-        mode = picked ? 'composing' : 'selecting';
-        schedule();
-      } else if (mode === 'composing') back();
+      if (mode === 'dragging') cancelPress();
+      else if (mode === 'composing') back();
       else destroy(true);
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      if (mode === 'composing' && !event.altKey) return;
+    } else if (event.key === ' ') {
+      stop(event);
+      if (event.repeat || press) return;
+      elements = !elements;
+      const under = elements && !pointer ? [...document.querySelectorAll(':hover')].at(-1) : undefined;
+      hover = under && targetOf(under, skip);
+      hoverBase = hover?.element;
+      hoverInner = [];
+      hint();
+      back();
+    } else if (event.key === 'Enter' && mode === 'composing') {
+      stop(event);
+      if (event.repeat) return;
+      altUsed = event.altKey;
+      if (event.altKey || root.activeElement === recordButton) void record();
+      else void save();
+    } else if (elements && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       stop(event);
       altUsed ||= event.altKey;
       step(event.key === 'ArrowUp');
-    } else if (mode === 'composing') {
-      // Focus left the composer somehow; typing goes back to it.
-      if (event.key.length === 1 || event.key === 'Enter') note.focus();
     }
   }
 
   function onKeyUp(event: KeyboardEvent) {
-    if (mode === 'done') return;
     if (event.key === 'Alt' && altUsed) {
       altUsed = false;
-      event.preventDefault();
-      if (!fromUs(event)) event.stopImmediatePropagation();
-      return;
+      stop(event);
     }
-    if (fromUs(event)) return;
-    if (event.key === 'Escape' || event.key === 'ArrowUp' || event.key === 'ArrowDown') stop(event);
-  }
-
-  function onComposerKey(event: KeyboardEvent) {
-    if (mode !== 'composing') return;
-    if (event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
-      event.preventDefault();
-      altUsed = true;
-      void (file ? saveVideo() : record());
-    } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      void save();
-    } else if (event.key === 'Escape' && !event.isComposing) {
-      event.preventDefault();
-      back();
-    } else if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      event.preventDefault();
-      altUsed = true;
-      step(event.key === 'ArrowUp');
-    }
+    if (['Escape', ' ', 'Enter'].includes(event.key) || (elements && ['ArrowUp', 'ArrowDown'].includes(event.key))) stop(event);
   }
 
   // ── Widen / narrow ─────────────────────────────────────────────────────
@@ -332,8 +315,6 @@ export function startSelector(onGone: () => void): Selector {
       picked = wider
         ? { kind: 'element', target: next, inner: [...picked.inner, picked.target] }
         : { kind: 'element', target: next, inner: picked.inner.slice(0, -1) };
-      what.textContent = next.label;
-      setAction(videoFile(next.element));
     } else if (mode === 'selecting') {
       if (!hover) return;
       const next = wider ? widen(hover, skip) : hoverInner[hoverInner.length - 1];
@@ -349,33 +330,16 @@ export function startSelector(onGone: () => void): Selector {
   function compose(next: Picked) {
     picked = next;
     mode = 'composing';
-    what.textContent = next.kind === 'element' ? next.target.label : 'area';
-    keys.textContent = next.kind === 'element' ? '⌥↑↓ · ↵ save · esc' : '↵ save · esc';
     err.hidden = true;
-    composer.hidden = false;
-    setAction(next.kind === 'element' ? videoFile(next.target.element) : undefined);
-    fitNote();
     draw();
-    note.focus({ preventScroll: true });
   }
 
   function back() {
     picked = undefined;
     mode = 'selecting';
-    note.value = '';
     err.hidden = true;
     composer.hidden = true;
     schedule();
-  }
-
-  /** The second action: "Save video" for a video with a file, else "Record". */
-  function setAction(next: typeof file) {
-    file = next;
-    const seconds = file?.video.duration ?? NaN;
-    second.textContent = file ? 'Save video' : 'Record';
-    info.textContent = !file ? `up to ${clock(MAX_RECORDING_SECONDS)}` : seconds > 0 && seconds < Infinity ? clock(Math.ceil(seconds)) : '';
-    warn.hidden = !(seconds > LONG_VIDEO_SECONDS);
-    measureComposer();
   }
 
   /** What is picked, as sent to the background; undefined (and said) when it has gone from the page. */
@@ -409,44 +373,12 @@ export function startSelector(onGone: () => void): Selector {
     const target = describe();
     if (!target) return;
     const result = await whileHidden(() =>
-      request('capture/save', { to: 'background', ...target, note: note.value, viewport: { width: innerWidth, height: innerHeight } }),
+      request('capture/save', { to: 'background', ...target, viewport: { width: innerWidth, height: innerHeight } }),
     );
     if (gone) return;
-    if (result.ok) return saved(result.id);
-    showError(result.error);
-  }
-
-  /** Downloads the video's file, with the composer showing until it is saved. */
-  async function saveVideo() {
-    if (mode !== 'composing' || !file) return;
-    const target = describe();
-    if (!target) return;
-    const { src } = file;
-    const started = await whileHidden(() =>
-      request('capture/video', {
-        to: 'background',
-        src,
-        note: note.value,
-        context: target.context,
-        ...(target.anchor ? { anchor: target.anchor } : {}),
-      }),
-    );
-    if (gone) return;
-    let result = started;
-    if (started.ok) {
-      mode = 'saving';
-      const label = what.textContent;
-      what.textContent = 'Saving video…';
-      note.readOnly = true;
-      result = await ask(() => request('clip/saving', { to: 'background', id: started.id }));
-      if (gone) return;
-      mode = 'composing';
-      what.textContent = label;
-      note.readOnly = false;
-    }
-    if (result.ok) return saved(result.id);
-    setAction(undefined);
-    showError(`${result.error} Press ⌥↵ to record it instead.`);
+    if (!result.ok) return showError(result.error);
+    destroy();
+    void confirmSave(result);
   }
 
   async function record() {
@@ -458,7 +390,6 @@ export function startSelector(onGone: () => void): Selector {
     const result = await whileHidden(() =>
       request('capture/record', {
         to: 'background',
-        note: note.value,
         rect: area,
         viewport: { width: innerWidth, height: innerHeight },
         dpr: devicePixelRatio,
@@ -497,6 +428,7 @@ export function startSelector(onGone: () => void): Selector {
     window.addEventListener('pagehide', () => destroy(), { signal: listeners.signal });
 
     const time = text('b', clock(0));
+    time.setAttribute('aria-label', 'Elapsed time');
     const stopButton = document.createElement('button');
     stopButton.type = 'button';
     stopButton.textContent = 'Stop';
@@ -505,13 +437,19 @@ export function startSelector(onGone: () => void): Selector {
     discardButton.type = 'button';
     discardButton.textContent = 'Discard';
     discardButton.addEventListener('click', () => void finishRecording(false));
+    stopNotice = onEvent('event/recording-stopped', () => {
+      if (!recording) return;
+      clearInterval(recording.timer);
+      bar.hidden = box.hidden = true;
+      recordingPanel = showNotePanel('saving');
+    });
     // Chrome ended the share (its "Stop sharing", or the tab is going): the recording kept what it had.
     const offEnded = onEvent('event/recording-ended', ({ result }) => {
       if (!recording || recording.stopping) return;
       recording.stopping = true;
       clearInterval(recording.timer);
       recording.listeners.abort();
-      showRecorded(result);
+      complete(result);
     });
     listeners.signal.addEventListener('abort', offEnded);
     const long = text('span', `Over ${LONG_VIDEO_SECONDS} s — keep clips short`);
@@ -526,7 +464,7 @@ export function startSelector(onGone: () => void): Selector {
       long.hidden = seconds <= LONG_VIDEO_SECONDS;
       draw();
     };
-    recording = { area, startedAt, timer: window.setInterval(tick, 250), listeners, stopping: false };
+    recording = { area, timer: window.setInterval(tick, 100), listeners, stopping: false };
     tick();
   }
 
@@ -541,51 +479,21 @@ export function startSelector(onGone: () => void): Selector {
       return destroy(true);
     }
     box.hidden = true;
-    bar.replaceChildren(text('b', 'Saving…'));
-    draw();
-    showRecorded(await ask(() => request('capture/record/stop', { to: 'background', save: true })));
+    bar.hidden = true;
+    complete(await ask(() => request('capture/record/stop', { to: 'background', save: true })));
   }
 
-  function showRecorded(result: SaveResult) {
+  function complete(result: SaveResult) {
     if (gone) return;
-    if (result.ok) return saved(result.id);
-    bar.replaceChildren(text('b', result.error));
-    bar.classList.add('fail');
-    toast(TOAST_MS * 2);
+    destroy();
+    if (recordingPanel) recordingPanel(result);
+    else showNotePanel(result);
   }
 
   function showError(message: string) {
     err.textContent = message;
     err.hidden = false;
-    measureComposer();
     draw();
-    note.focus({ preventScroll: true });
-  }
-
-  /** Leaves selection mode, showing "Saved to Ponds" for a moment. */
-  function saved(clipId: string) {
-    setBar('done', clipId);
-    toast(TOAST_MS);
-  }
-
-  /** Leaves selection mode with only the bar showing what it says, for `ms`. */
-  function toast(ms: number) {
-    mode = 'done';
-    recording = undefined;
-    controller.abort();
-    pageSheet?.();
-    pageSheet = undefined;
-    for (const el of [hl, tag, box, size, composer]) el.hidden = true;
-    bar.classList.remove('rec');
-    bar.style.transform = '';
-    bar.classList.add('toast');
-    bar.hidden = false;
-    toastTimer = window.setTimeout(() => destroy(), ms);
-    bar.addEventListener('pointerenter', () => clearTimeout(toastTimer));
-    bar.addEventListener('pointerleave', () => {
-      clearTimeout(toastTimer);
-      toastTimer = window.setTimeout(() => destroy(), TOAST_MS / 2);
-    });
   }
 
   // ── Drawing ────────────────────────────────────────────────────────────
@@ -616,9 +524,19 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   function draw() {
-    if (gone) return;
+    if (gone || recordingPanel) return;
     if (!host.isConnected) (document.documentElement ?? document.body).append(host);
     hl.hidden = tag.hidden = box.hidden = size.hidden = true;
+    cursor.hidden = readout.hidden = true;
+    if (mode !== 'selecting' || press) shortcut.hidden = true;
+    layer.classList.toggle('picked', mode === 'composing');
+    const aiming = mode === 'dragging' || (mode === 'selecting' && !elements);
+    const nextCursor = aiming ? (pointer ? 'none' : 'crosshair') : 'default';
+    if (mode !== 'recording' && pageCursor !== nextCursor) {
+      pageSheet?.();
+      pageCursor = nextCursor;
+      pageSheet = adoptPage(PAGE_CSS + `html,html *{cursor:${pageCursor}!important}`);
+    }
     if (mode === 'recording' && recording) {
       // Just outside the area, so the frame isn't in the video.
       if (!recording.stopping) outline(box, recording.area, 0, 2);
@@ -630,19 +548,21 @@ export function startSelector(onGone: () => void): Selector {
       return;
     }
     if (mode === 'selecting') {
-      aim();
-      if (hover) {
-        outline(hl, hover.box, hover.radius, 2);
-        label(hover.label, hover.box);
+      if (elements) {
+        aim();
+        if (hover) {
+          outline(hl, hover.box, hover.radius, 2);
+          label(hover.label, hover.box);
+        }
+      }
+      if (!press) showShortcut();
+      if (!elements && pointer && !shortcut.matches(':hover')) {
+        crosshair(pointer.x, pointer.y, `${coordinate.format(pointer.x)}\n${coordinate.format(pointer.y)}`);
       }
     } else if (mode === 'dragging' && press && pointer) {
       const rect = dragRect(press);
       outline(box, rect, 0, 0);
-      size.textContent = `${Math.round(rect.width)} × ${Math.round(rect.height)}`;
-      size.hidden = false;
-      const sw = size.offsetWidth;
-      const below = rect.y + rect.height + 6;
-      place(size, clamp(rect.x + rect.width - sw, 4, innerWidth - sw - 4), below + 20 > innerHeight ? rect.y + rect.height - 26 : below);
+      crosshair(pointer.x, pointer.y, dimensions(rect));
     } else if ((mode === 'composing' || mode === 'saving') && picked) {
       let rect: Rect;
       let radius = 0;
@@ -655,11 +575,16 @@ export function startSelector(onGone: () => void): Selector {
         rect = clip(toViewport(picked.rect));
       }
       outline(box, rect, radius, 0);
+      if (picked.kind === 'region') {
+        size.textContent = dimensions(rect);
+        size.hidden = false;
+        place(size, clamp(rect.x, 6, innerWidth - size.offsetWidth - 6), rect.y >= 31 ? rect.y - 28 : rect.y + 6);
+      }
       placeComposer(rect);
     }
     composer.hidden = !(mode === 'composing' || mode === 'saving');
     // The hint steps aside when the pointer comes near it.
-    bar.classList.toggle('away', mode !== 'done' && !!pointer && pointer.y > innerHeight - 64 && Math.abs(pointer.x - innerWidth / 2) < 260);
+    bar.classList.toggle('away', !!pointer && pointer.y > innerHeight - 64 && Math.abs(pointer.x - innerWidth / 2) < 260);
     bar.hidden = mode === 'dragging' || mode === 'composing' || mode === 'saving';
   }
 
@@ -681,41 +606,57 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   function placeComposer(rect: Rect) {
-    const { width, height } = composerSize;
-    const gap = 10;
-    let top = rect.y + rect.height + gap;
-    if (top + height > innerHeight - 8) top = rect.y - height - gap;
-    if (top < 8) top = Math.min(rect.y + rect.height, innerHeight) - height - gap;
-    place(composer, clamp(rect.x, 8, innerWidth - width - 8), clamp(top, 8, innerHeight - height - 8));
+    composer.hidden = false;
+    const width = composer.offsetWidth;
+    const height = composer.offsetHeight;
+    const bottom = rect.y + rect.height;
+    const top = bottom + height + 18 <= innerHeight ? bottom + 10 : bottom - height - 10;
+    place(composer, clamp(rect.x + rect.width - width, 8, innerWidth - width - 8), clamp(top, 8, innerHeight - height - 8));
   }
 
-  function measureComposer() {
-    composerSize = { width: composer.offsetWidth || 300, height: composer.offsetHeight || 72 };
+  function hint() {
+    bar.replaceChildren(text('b', elements ? 'Click an element' : 'Drag to select an area'));
+    if (elements) bar.append(text('span', '↑ ↓ Resize'));
+    bar.append(text('kbd', 'Space'), text('span', elements ? 'Area' : 'Elements'), text('kbd', 'Esc'), text('span', 'Exit'));
   }
 
-  function fitNote() {
-    note.style.height = 'auto';
-    note.style.height = `${Math.min(note.scrollHeight, 140)}px`;
-    measureComposer();
-    schedule();
+  function crosshair(x: number, y: number, value: string) {
+    cursor.hidden = false;
+    place(cursor, x, y);
+    readout.textContent = value;
+    readout.hidden = false;
+    const left = x > innerWidth - 116;
+    const above = y >= 38;
+    readout.style.translate = `${left ? '-100%' : '0'} ${above ? '-100%' : '0'}`;
+    place(readout, x + (left ? -9 : 9), y + (above ? -5 : 5));
   }
 
-  function setBar(state: 'selecting' | 'done', clipId?: string) {
-    bar.replaceChildren();
-    if (state === 'selecting') {
-      bar.append(text('b', 'Click'), text('span', 'to clip'), text('b', 'Drag'), text('span', 'for an area'),
-        text('b', '↑ ↓'), text('span', 'wider / narrower'), text('b', 'Esc'), text('span', 'to exit'));
-    } else {
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.textContent = 'Open library';
-      open.addEventListener('click', () => {
-        void request('library/open', { to: 'background', clipId }).catch(() => {});
-        destroy();
-      });
-      bar.append(text('b', 'Saved to Ponds'), open);
+  function dimensions(rect: Rect) {
+    return `${Math.round(rect.width)} × ${Math.round(rect.height)}`;
+  }
+
+  function showShortcut() {
+    if (pointer && !shortcut.matches(':hover')) media = mediaAt(pointer.x, pointer.y, skip);
+    const rect = media && visibleRect(media);
+    const canvas = media instanceof HTMLCanvasElement;
+    if (!media || !rect || (canvas ? Math.min(rect.width, rect.height) < 4 : rect.width < 96 || rect.height < 64)) {
+      shortcut.hidden = true;
+      return;
     }
-    bar.hidden = false;
+    const video = media instanceof HTMLVideoElement ? media : undefined;
+    const stream = video && !/^https?:/i.test(video.currentSrc || video.src);
+    mediaButton.classList.toggle('record', canvas || !!stream);
+    const label = canvas ? 'Record canvas' : stream ? 'Record video' : video ? 'Save video' : 'Save image';
+    const seconds = video?.duration ?? 0;
+    const duration = !stream && seconds > 0 && Number.isFinite(seconds) ? '  ·  ' + clock(Math.ceil(seconds)) : '';
+    if (mediaButton.textContent !== label + duration) mediaButton.textContent = label + duration;
+    mediaButton.title = !stream && seconds > LONG_VIDEO_SECONDS ? LONG_VIDEO_WARNING : label;
+    shortcut.hidden = false;
+    const width = shortcut.offsetWidth;
+    const height = shortcut.offsetHeight;
+    const y = rect.y >= height + 6 ? rect.y - height : Math.max(6, rect.y + Math.min(8, rect.height / 2));
+    const x = rect.width < width ? rect.x + (rect.width - width) / 2 : rect.x + rect.width - width - 8;
+    place(shortcut, clamp(x, 6, innerWidth - width - 6), y);
   }
 
   // ── Geometry ───────────────────────────────────────────────────────────
@@ -731,15 +672,17 @@ export function startSelector(onGone: () => void): Selector {
   function destroy(escaped = false) {
     if (gone) return;
     gone = true;
+    stopNotice?.();
     if (recording) {
       clearInterval(recording.timer);
       recording.listeners.abort();
       // The page is going away mid-recording: keep what was recorded.
-      if (!recording.stopping) void request('capture/record/stop', { to: 'background', save: true }).catch(() => {});
+      if (!recording.stopping) {
+        void request('capture/record/stop', { to: 'background', save: true }).catch(() => {});
+      }
     }
     controller.abort();
     cancelAnimationFrame(frame);
-    clearTimeout(toastTimer);
     clearTimeout(wheelTimer);
     pageSheet?.();
     backdropSheet();
@@ -754,8 +697,8 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   return {
-    get active() {
-      return !gone && mode !== 'done';
+    get recording() {
+      return !!recording;
     },
     stopRecording() {
       if (!recording) return false;
@@ -774,13 +717,15 @@ function div(className: string) {
   return el;
 }
 
-function span(className: string) {
-  const el = document.createElement('span');
-  el.className = className;
-  return el;
+function action(label: string, shortcut?: string) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  if (shortcut) button.append(text('kbd', shortcut));
+  return button;
 }
 
-function text(tagName: 'b' | 'span', content: string) {
+function text(tagName: 'b' | 'span' | 'kbd', content: string) {
   const el = document.createElement(tagName);
   el.textContent = content;
   return el;
@@ -824,45 +769,4 @@ async function ask(send: () => Promise<SaveResult>): Promise<SaveResult> {
       error: /context invalidated/i.test(String(error)) ? 'Ponds was updated. Reload the page to clip.' : "Couldn't reach Ponds. Try again.",
     };
   }
-}
-
-/** Constructed sheets aren't subject to the page's CSP `style-src`; a <style> is the fallback. */
-export function adopt(root: ShadowRoot, css: string) {
-  try {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
-    root.adoptedStyleSheets = [sheet];
-  } catch {
-    const style = document.createElement('style');
-    style.textContent = css;
-    root.append(style);
-  }
-}
-
-/** Adds a stylesheet to the page. Returns a function that removes it. */
-function adoptPage(css: string): () => void {
-  try {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    return () => {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
-    };
-  } catch {
-    const style = document.createElement('style');
-    style.textContent = css;
-    (document.head ?? document.documentElement).append(style);
-    return () => style.remove();
-  }
-}
-
-/** The Escape that left selection mode lets go after we are gone; the page shouldn't act on it. */
-function swallowEscapeUp() {
-  const swallow = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    event.stopImmediatePropagation();
-    window.removeEventListener('keyup', swallow, true);
-  };
-  window.addEventListener('keyup', swallow, true);
-  setTimeout(() => window.removeEventListener('keyup', swallow, true), 1000);
 }

@@ -2,7 +2,7 @@
 // under the pointer. Plain DOM in a shadow root, as the selector is, and gone
 // from the page with the last one.
 
-import { adopt } from '@/selector/selector';
+import { adopt } from '@/selector/styles';
 
 export interface ToastContent {
   title: string;

@@ -108,6 +108,12 @@ function measurePaint(element: Element): boolean {
   return ownText(element) || boxed(style);
 }
 
+// Area mode only needs the painted media under the pointer, without magnet probes.
+export function mediaAt(x: number, y: number, skip: Skip) {
+  const [hit] = elementsAt(x, y, skip, [], new Paint());
+  if (hit instanceof HTMLImageElement || hit instanceof HTMLVideoElement || hit instanceof HTMLCanvasElement) return hit;
+}
+
 /**
  * The element nearest the point, or undefined for open space. Under the
  * pointer, the innermost meaningful element wins. A smaller one within

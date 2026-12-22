@@ -11,7 +11,7 @@
 
   const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce');
 
-  let variant = $state<Variant>('point');
+  let variant = $state<Variant>('drag');
   let phase = $state<Phase>('rest');
   let typed = $state('');
   const step = $derived(stepOf(phase));
@@ -49,19 +49,18 @@
   const steps = $derived([
     { title: 'Press', keys: true },
     {
-      title: variant === 'drag' ? 'Drag a box over anything' : 'Point at something',
-      detail: variant === 'drag' ? 'For video, or anything hard to point at' : '↑ widens to what’s around it',
+      title: variant === 'drag' ? 'Drag a box over anything' : 'Press Space, then click',
+      detail: variant === 'drag' ? 'Space switches to elements' : '↑ widens to what’s around it',
     },
-    { title: 'Click, add a note, Enter', detail: 'The note is optional' },
-    { title: 'Find it in your library' },
+    { title: 'Press Enter to save', detail: 'Alt+Enter records instead' },
+    { title: 'Stored to Ponds', detail: 'Add a comment or press Esc' },
   ]);
 
   const STILL_FRAMES: { variant: Variant; phase: Phase; typed: string; caption: string }[] = [
-    { variant: 'point', phase: 'key', typed: '', caption: 'Press the shortcut on any page.' },
-    { variant: 'point', phase: 'widen', typed: '', caption: 'Point at something. ↑ widens to what’s around it.' },
-    { variant: 'point', phase: 'typing', typed: NOTES.point, caption: 'Click, add a note if you like, press Enter.' },
-    { variant: 'point', phase: 'library', typed: '', caption: 'It’s saved to your library.' },
-    { variant: 'drag', phase: 'drag', typed: '', caption: 'Or drag to draw a box around anything.' },
+    { variant: 'drag', phase: 'key', typed: '', caption: 'Press the shortcut on any page.' },
+    { variant: 'drag', phase: 'drag', typed: '', caption: 'Drag over an area, or press Space to pick an element.' },
+    { variant: 'drag', phase: 'enter', typed: '', caption: 'Press Enter to save or Alt+Enter to record.' },
+    { variant: 'drag', phase: 'typing', typed: NOTES.drag, caption: 'Add a comment or press Esc to close.' },
   ];
 </script>
 
@@ -79,7 +78,7 @@
 {:else}
   <div>
     <div class="mb-3 flex items-center justify-end gap-1 text-[12px]" role="group" aria-label="Demo">
-      {#each [{ id: 'point', label: 'Point and click' }, { id: 'drag', label: 'Drag a box' }] as option (option.id)}
+      {#each [{ id: 'drag', label: 'Drag an area' }, { id: 'point', label: 'Pick an element' }] as option (option.id)}
         <button
           type="button"
           class={[

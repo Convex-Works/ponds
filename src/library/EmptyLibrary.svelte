@@ -36,13 +36,13 @@
   <h1 id="empty-heading" class="text-lg text-ink">Nothing clipped yet</h1>
   <div class="mt-4 space-y-3 text-sm leading-relaxed text-muted">
     {#if keys.length}
-      <p>On any page, press <kbd class="font-sans text-ink">{spoken}</kbd> and click what you want to keep. It shows up here.</p>
+      <p>On any page, press <kbd class="font-sans text-ink">{spoken}</kbd>, drag over an area and press Enter. It shows up here.</p>
     {:else}
       <p>
         No clipping shortcut is set.
         <a href="chrome://extensions/shortcuts" onclick={openShortcuts} class="text-ink underline underline-offset-4"
           >Choose one in Chrome’s shortcut settings</a
-        >, then press it on any page and click what you want to keep.
+        >, then press it on any page, drag over an area and press Enter.
       </p>
     {/if}
     <p>To clip everything on screen, use the Ponds button in your toolbar.</p>

@@ -31,8 +31,8 @@
   const IMAGE: Box = { x: 54, y: 17, w: 38, h: 44 };
   const MARQUEE: Box = { x: 8.5, y: 58, w: 33, h: 24 };
   const COMPOSER: Record<Variant, Box> = {
-    point: { x: 52, y: 82, w: 42, h: 9 },
-    drag: { x: 8.5, y: 85, w: 38, h: 9 },
+    point: { x: 62, y: 82, w: 32, h: 9 },
+    drag: { x: 9.5, y: 85, w: 32, h: 9 },
   };
 
   const keys = $derived(shortcut?.keys ?? ['⌃', '.']);
@@ -61,20 +61,20 @@
     if (variant === 'drag') return null;
     if (phase === 'hover-text') return TEXT;
     if (phase === 'hover-image') return IMAGE;
-    if (phase === 'widen' || phase === 'click' || phase === 'typing' || phase === 'enter') return CARD;
+    if (phase === 'widen' || phase === 'click' || phase === 'enter') return CARD;
     return null;
   });
 
   const marquee = $derived.by((): Box | null => {
     if (variant !== 'drag') return null;
     if (phase === 'drag-start') return { x: MARQUEE.x, y: MARQUEE.y, w: 0, h: 0 };
-    if (phase === 'drag' || phase === 'click' || phase === 'typing' || phase === 'enter') return MARQUEE;
+    if (phase === 'drag' || phase === 'click' || phase === 'enter') return MARQUEE;
     return null;
   });
 
-  const selecting = $derived(phase !== 'rest' && phase !== 'saved' && phase !== 'library');
-  const composerOpen = $derived(phase === 'click' || phase === 'typing' || phase === 'enter');
-  const toast = $derived(phase === 'saved' || phase === 'library');
+  const selecting = $derived(phase !== 'rest' && phase !== 'typing' && phase !== 'saved' && phase !== 'library');
+  const composerOpen = $derived(phase === 'click' || phase === 'enter');
+  const toast = $derived(phase === 'saved' || phase === 'typing');
   const pressed = $derived(phase === 'click' || phase === 'drag-start' || phase === 'drag');
 
   // The library: two columns of earlier clips, the new one lands top left.
@@ -155,13 +155,8 @@
           in:fly={{ y: 6, duration: ms(160) }}
           out:fade={{ duration: ms(140) }}
         >
-          {#if typed}
-            <span class="typed">{typed}</span>
-          {:else}
-            <span class="placeholder">Add a note</span>
-          {/if}
-          {#if phase !== 'enter'}<span class="caret"></span>{/if}
-          <span class="cap enter" class:lit={phase === 'enter'}>↵</span>
+          <span>● Record</span>
+          <span class="save">Save ↵</span>
         </div>
       {/if}
 
@@ -174,20 +169,29 @@
       {/if}
 
       {#if toast}
-        <div class="toast" in:fly={{ y: 8, duration: ms(200) }} out:fade={{ duration: ms(160) }}>
+        <div class="toast" in:fly={{ y: -6, duration: ms(200) }} out:fade={{ duration: ms(160) }}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3 3 7-7" /></svg>
-          Saved to Ponds
+          Stored to Ponds
+          <span class="typed">{typed || 'Add a comment'}<span class="caret"></span></span>
         </div>
       {/if}
 
       <svg
         class="cursor"
         class:pressed
+        class:cross={phase === 'drag' || phase === 'drag-start'}
         class:slow={phase === 'drag'}
         style="left:{cursor.x}%;top:{cursor.y}%"
         viewBox="0 0 16 20"
       >
-        <path d="M1 1v15l4-3.6 2.7 6 2.6-1.1-2.7-5.9H13z" />
+        {#if phase === 'drag' || phase === 'drag-start'}
+          <g stroke="var(--color-ink)" stroke-width="1" stroke-opacity=".8">
+            <circle r="5" fill="var(--color-ink)" fill-opacity=".09" stroke-opacity=".6" />
+            <path d="M-10 0H10M0 -10V10" />
+          </g>
+        {:else}
+          <path d="M1 1v15l4-3.6 2.7 6 2.6-1.1-2.7-5.9H13z" />
+        {/if}
       </svg>
     </div>
   </div>
@@ -349,31 +353,37 @@
   .composer {
     display: flex;
     align-items: center;
-    gap: 0.3cqw;
-    padding: 0 0.6cqw 0 1.1cqw;
-    background: var(--color-canvas);
-    border: 1px solid var(--color-ink);
-    border-radius: var(--radius-card);
+    justify-content: space-between;
+    padding: 0.4cqw 0.4cqw 0.4cqw 1.2cqw;
+    background: #171717;
+    color: white;
+    border-radius: 999px;
     font-size: 1.3cqw;
     white-space: nowrap;
-    overflow: hidden;
+  }
+  .save {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 0 1.4cqw;
+    border-radius: 999px;
+    color: #171717;
+    background: white;
   }
   .typed {
-    color: var(--color-ink);
-  }
-  .placeholder {
-    color: var(--color-faint);
+    flex-basis: 100%;
+    background: var(--color-surface);
+    padding: 0.6cqw;
+    border-radius: 0.5cqw;
   }
   .caret {
+    display: inline-block;
+    vertical-align: middle;
     width: 1px;
     height: 1.6cqw;
     background: var(--color-ink);
     animation: blink 1s steps(1) infinite;
   }
-  .composer .enter {
-    margin-left: auto;
-  }
-
   /* Key caps */
   .cap {
     display: inline-grid;
@@ -417,14 +427,17 @@
 
   .toast {
     right: 4%;
-    bottom: 5%;
+    top: 5%;
+    width: 25cqw;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.6cqw;
-    padding: 0.9cqw 1.4cqw;
-    background: var(--color-ink);
-    color: var(--color-canvas);
-    border-radius: var(--radius-card);
+    padding: 1cqw;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    box-shadow: 0 1px 10px #0002;
+    border-radius: 1cqw;
     font-size: 1.3cqw;
   }
   .toast svg {
@@ -449,6 +462,7 @@
       scale 120ms;
     z-index: 2;
   }
+  .cursor.cross { overflow: visible; }
   .cursor.slow {
     transition:
       left 1000ms cubic-bezier(0.45, 0, 0.3, 1),
