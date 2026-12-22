@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Clip, IndexEntry } from '../shared/types';
+import { modelKey } from '../shared/model';
+import type { Clip, ClipVectors, IndexEntry } from '../shared/types';
 import { fingerprint } from './fingerprint';
 
 // In-memory stand-ins for IndexedDB, the vault and the model.
@@ -7,6 +8,7 @@ const state = vi.hoisted(() => ({
   clips: new Map<string, Clip>(),
   index: new Map<string, IndexEntry>(),
   images: new Set<string>(),
+  folder: new Map<string, ClipVectors>(),
   key: undefined as string | undefined,
   modelState: 'ready' as 'ready' | 'unavailable',
   failFor: new Set<string>(),
@@ -26,6 +28,7 @@ vi.mock('@/shared/messages', () => ({
 }));
 vi.mock('@/vault/read', () => ({
   clipMediaBlob: async (clip: Clip) => (state.images.has(clip.id) ? new Blob(['x']) : undefined),
+  clipVectors: async (clip: Clip) => state.folder.get(clip.id),
 }));
 vi.mock('./model', () => {
   class ModelUnavailable extends Error {}
@@ -91,6 +94,7 @@ beforeEach(() => {
   state.clips.clear();
   state.index.clear();
   state.images.clear();
+  state.folder.clear();
   state.failFor.clear();
   state.embedded = [];
   state.events = [];
@@ -168,5 +172,42 @@ describe('kickQueue', () => {
     state.modelState = 'unavailable';
     expect(await run()).toEqual([{ done: 0, total: 1 }, null]);
     expect(state.index.size).toBe(0);
+  });
+
+  /** Puts vectors made by `model` in the clip's folder. */
+  function inFolder(c: Clip, model: string): void {
+    state.folder.set(c.id, { id: c.id, fingerprint: fingerprint(model, c), state: 'done', model, visual: new Float32Array(1), meaning: new Float32Array(1) });
+  }
+
+  it('takes vectors from the folder without the model, before anything that needs it', async () => {
+    const [a, b, c] = [clip('a', 1), clip('b', 2), clip('c', 3)];
+    add(a, b, c);
+    inFolder(b, modelKey('fp16'));
+    inFolder(c, modelKey('q4'));
+    state.modelState = 'unavailable';
+    expect((await run()).at(-2)).toEqual({ done: 2, total: 3 });
+    expect(state.index.get('b')).toMatchObject({ state: 'done', model: modelKey('fp16'), written: true });
+    expect(state.index.get('c')).toMatchObject({ state: 'done', model: modelKey('q4'), written: true });
+    expect(state.index.has('a')).toBe(false);
+  });
+
+  it('takes only what the loaded model could have made', async () => {
+    const [a, b] = [clip('a', 1), clip('b', 2)];
+    add(a, b);
+    inFolder(a, 'another model');
+    inFolder(b, 'model');
+    state.key = 'model';
+    await run();
+    expect(state.embedded).toEqual(['a']);
+    expect(state.index.get('a')).not.toHaveProperty('written');
+    expect(state.index.get('b')).toMatchObject({ written: true });
+  });
+
+  it('ignores another model’s vectors while the model isn’t loaded', async () => {
+    const a = clip('a', 1);
+    add(a);
+    inFolder(a, 'an older model');
+    await run();
+    expect(state.embedded).toEqual(['a']);
   });
 });

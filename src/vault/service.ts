@@ -1,6 +1,6 @@
 // The vault engine, in the offscreen document: the only writer of the vault
-// folder. All vault work (writing the outbox, scanning, edits, deletes,
-// opening a new folder) runs through one queue, one task at a time, so no
+// folder. All vault work (writing the outbox and search vectors, scanning,
+// edits, deletes, opening a new folder) runs through one queue, one task at a time, so no
 // two of them ever see the folder half-changed.
 
 import { onProgress, kickQueue } from '../embedding/queue';
@@ -9,7 +9,7 @@ import { emit, type ClipPatch, type IndexingProgress, type VaultStatus } from '.
 import { isVaultFile, PONDS_DIR, serializeVault, VAULT_FILE } from './format';
 import { readText, writeFile } from './fs';
 import { scan, type ScanOptions } from './scan';
-import { flush, removeClip, updateClip as writeUpdate } from './writer';
+import { flush, removeClip, saveVectors, updateClip as writeUpdate } from './writer';
 
 /** Folder change notifications come in bursts (a sync service, a copied folder): wait for quiet. */
 const HINT_DELAY = 1500;
@@ -103,7 +103,8 @@ export async function vaultStatus(): Promise<VaultStatus> {
 // ── work ──
 
 /**
- * Starts the engine: follows the embedding queue's progress and syncs once.
+ * Starts the engine: follows the embedding queue's progress, writes its
+ * vectors to the folder when it's done, and syncs once.
  * `options` replaces media decoding in tests.
  */
 export function startVault(options: ScanOptions = {}): void {
@@ -113,6 +114,8 @@ export function startVault(options: ScanOptions = {}): void {
   onProgress((progress) => {
     embedding = progress;
     updateIndexing();
+    // Not a full sync: that kicks the queue, which would end here again.
+    if (!progress) void enqueue(writeVectors);
   });
   kickVault();
 }
@@ -159,6 +162,7 @@ async function sync(): Promise<void> {
       },
     });
     if (result.stopped) return again(gen);
+    await writeVectors(); // what a locked folder or a long run of indexing left
   } catch (error) {
     console.warn('[ponds] vault sync failed', error);
   } finally {
@@ -166,6 +170,16 @@ async function sync(): Promise<void> {
     updateIndexing();
     kickQueue();
     await refresh().catch(() => {});
+  }
+}
+
+async function writeVectors(): Promise<void> {
+  const gen = generation;
+  try {
+    const { root } = await readStatus();
+    if (root) await saveVectors(root, () => gen !== generation || opening > 0 || urgent > 0);
+  } catch (error) {
+    console.warn('[ponds] could not write search vectors', error);
   }
 }
 

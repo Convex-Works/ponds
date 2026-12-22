@@ -1,8 +1,10 @@
 // Reading and rewriting `.ponds/clips/<id>/clip.json` and `page.md`, keeping
-// fields Ponds doesn't know (docs/vault.md). Shared by the scan and the writer.
+// fields Ponds doesn't know (docs/vault.md), and checking `vectors.json`.
+// Shared by the scan, the writer and the embedding queue.
 
-import type { Clip } from '../shared/types';
-import { CLIP_FILE, ClipFormatError, clipDir, PAGE_FILE, parseClip, serializeClip, type ParsedClip } from './format';
+import { fingerprint } from '../embedding/fingerprint';
+import type { Clip, ClipVectors } from '../shared/types';
+import { CLIP_FILE, ClipFormatError, clipDir, PAGE_FILE, parseClip, parseVectors, serializeClip, VECTORS_FILE, type ParsedClip } from './format';
 import { readText, removeFile, writeFile } from './fs';
 
 /** A clip as `clip.json` holds it: everything but the page text. */
@@ -10,6 +12,7 @@ export type ClipRecord = Omit<Clip, 'content'>;
 
 export const recordPath = (id: string) => `${clipDir(id)}/${CLIP_FILE}`;
 export const pagePath = (id: string) => `${clipDir(id)}/${PAGE_FILE}`;
+export const vectorsPath = (id: string) => `${clipDir(id)}/${VECTORS_FILE}`;
 
 /**
  * The record of clip `id`, or undefined when there is none. An empty file
@@ -62,4 +65,10 @@ export async function writePage(root: FileSystemDirectoryHandle, id: string, con
 
 export async function readPage(root: FileSystemDirectoryHandle, id: string): Promise<string> {
   return (await readText(root, pagePath(id))) ?? '';
+}
+
+/** The vectors in a `vectors.json`, if they were made from this clip as it is now (by any model). */
+export function currentVectors(clip: Clip, text: string | undefined): ClipVectors | undefined {
+  const vectors = text ? parseVectors(text) : undefined;
+  return vectors?.id === clip.id && vectors.fingerprint === fingerprint(vectors.model, clip) ? vectors : undefined;
 }

@@ -47,7 +47,7 @@ Ponds keeps its notes about them in a hidden `.ponds` folder, in an open
 format: see [docs/vault.md](docs/vault.md).
 
 - Removing Ponds never touches the folder. After you reinstall, choose the
-  same folder. Ponds reads the library back in and rebuilds the search index.
+  same folder. Ponds reads the library back in, search index included.
 - A **Ponds** folder in Documents works well, and the picker starts there.
 - A folder in iCloud Drive, Dropbox or another sync service also works. Use
   one browser at a time per folder.

@@ -1,8 +1,9 @@
 // The vault's on-disk format (docs/vault.md): where things live, and
-// `clip.json` / `vault.json` reading and writing. Pure, no file system access.
+// `clip.json` / `vectors.json` / `vault.json` reading and writing. Pure, no file system access.
 
 import { isVideoPath } from '../shared/media';
-import type { Clip, ClipKind, Rect } from '../shared/types';
+import { EMBEDDING_DIM } from '../shared/model';
+import type { Clip, ClipKind, ClipVectors, Rect } from '../shared/types';
 
 export const PONDS_DIR = '.ponds';
 export const CLIPS_DIR = '.ponds/clips';
@@ -13,11 +14,16 @@ export const NEW_CLIPS_DIR = 'Clips';
 export const CLIP_FILE = 'clip.json';
 export const VIEWPORT_FILE = 'viewport.webp';
 export const PAGE_FILE = 'page.md';
+export const VECTORS_FILE = 'vectors.json';
 /** Trashed clips are removed after this long. */
 export const TRASH_DAYS = 30;
 
 export const CLIP_FORMAT = 'ponds.clip';
 export const CLIP_VERSION = 1;
+export const VECTORS_FORMAT = 'ponds.vectors';
+export const VECTORS_VERSION = 1;
+/** Vectors are stored as whole numbers: a third of the size, and search results stay the same. */
+const VECTOR_SCALE = 10_000;
 export const VAULT_FORMAT = 'ponds.vault';
 export const VAULT_VERSION = 1;
 
@@ -172,6 +178,26 @@ export function serializeClip(clip: Omit<Clip, 'content'> | Clip, raw: Record<st
   for (const key of OWNED) if (owned[key] !== undefined) out[key] = owned[key];
   for (const [key, value] of Object.entries(raw)) if (!(OWNED as readonly string[]).includes(key)) out[key] = value;
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+export function serializeVectors({ id, model, fingerprint, visual, meaning }: ClipVectors): string {
+  const whole = (vector: Float32Array) => Array.from(vector, (x) => Math.round(x * VECTOR_SCALE));
+  return `${JSON.stringify({ format: VECTORS_FORMAT, version: VECTORS_VERSION, id, model, fingerprint, visual: whole(visual), meaning: whole(meaning) })}\n`;
+}
+
+/** Reads a `vectors.json`. Undefined when it isn't one this version can use: Ponds then computes the vectors again. */
+export function parseVectors(text: string): ClipVectors | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const vector = (v: unknown): v is number[] => Array.isArray(v) && v.length === EMBEDDING_DIM && v.every(finite) && v.some((x) => x !== 0);
+  if (!object(raw) || raw.format !== VECTORS_FORMAT || raw.version !== VECTORS_VERSION || !string(raw.id) ||
+    !string(raw.model) || !string(raw.fingerprint) || !vector(raw.visual) || !vector(raw.meaning)) return undefined;
+  const unit = (v: number[]) => Float32Array.from(v, (x) => x / VECTOR_SCALE);
+  return { id: raw.id, fingerprint: raw.fingerprint, state: 'done', model: raw.model, visual: unit(raw.visual), meaning: unit(raw.meaning) };
 }
 
 export function serializeVault(now = Date.now()): string {

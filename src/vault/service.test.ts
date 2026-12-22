@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
+import { fingerprint } from '../embedding/fingerprint';
+import { EMBEDDING_DIM } from '../shared/model';
 import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
@@ -131,6 +133,36 @@ describe('vault service', () => {
     expect(emit).toHaveBeenCalledWith('event/vault', { status: expect.objectContaining({ damaged: 0 }) });
     expect(emit.mock.invocationCallOrder[emit.mock.calls.findIndex(([type]) => type === 'event/vault')])
       .toBeLessThan(displayCopy.mock.invocationCallOrder[0]!);
+  });
+
+  it('writes vectors when indexing ends, and those left by a locked folder on the next sync', async () => {
+    const { start, whenIdle, kickVault, queueClip, getClip, putIndexEntry } = await load();
+    await queueClip(await outboxEntry({ id: 'c1' }));
+    await start();
+    const { onProgress } = await import('../embedding/queue');
+    const ended = () => vi.mocked(onProgress).mock.calls[0]![0](null);
+    const index = async () => {
+      const c = (await getClip('c1'))!;
+      const axis = new Float32Array(EMBEDDING_DIM).fill(1, 0, 1);
+      await putIndexEntry({ id: 'c1', fingerprint: fingerprint('model', c), state: 'done', model: 'model', visual: axis, meaning: axis });
+    };
+    const file = '.ponds/clips/c1/vectors.json';
+
+    await index();
+    ended();
+    await whenIdle();
+    expect(await vault.json(file)).toMatchObject({ format: 'ponds.vectors', id: 'c1', model: 'model' });
+
+    vault.delete(file);
+    await index();
+    vault.permission = 'prompt';
+    ended();
+    await whenIdle();
+    expect(vault.get(file)).toBeUndefined();
+    vault.permission = 'granted';
+    kickVault();
+    await whenIdle();
+    expect(vault.get(file)).toBeDefined();
   });
 
   it('reports status changes to pages', async () => {

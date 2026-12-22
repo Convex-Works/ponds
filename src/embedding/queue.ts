@@ -2,6 +2,10 @@
 // offscreen document. A single loop: kicks while it runs only make it look
 // again before it stops.
 //
+// Vectors live in the clip's folder too (vault/writer.ts writes them), so after
+// a reinstall, or when another computer made them, they are taken from there
+// and the model isn't needed.
+//
 // A clip needs indexing when it has no index entry or the entry's
 // fingerprint (embedding/fingerprint.ts) differs from the current one. The
 // model key is part of the fingerprint but only known once the model is
@@ -12,8 +16,9 @@
 
 import { allIndexEntries, getClip, listClips, putIndexEntry } from '@/shared/db';
 import { emit } from '@/shared/messages';
+import { modelKey } from '../shared/model';
 import type { Clip } from '@/shared/types';
-import { clipMediaBlob } from '@/vault/read';
+import { clipMediaBlob, clipVectors } from '@/vault/read';
 import { fingerprint, sameContent } from './fingerprint';
 import { currentModelKey, embedItem, ModelUnavailable, type ClipEmbedding } from './model';
 
@@ -90,8 +95,15 @@ async function pass(skipped: Set<string>): Promise<boolean> {
   if (todo.length === 0) return false;
   report({ done, total });
 
-  let more = false;
+  // First what needs no model: it may be missing, or minutes of downloading away.
+  const left: Clip[] = [];
   for (const clip of todo) {
+    if (await adopt(clip)) report({ done: ++done, total });
+    else left.push(clip);
+  }
+
+  let more = left.length < todo.length;
+  for (const clip of left) {
     const outcome = await indexOne(clip);
     if (outcome === 'indexed') done++;
     if (outcome === 'unreadable') skipped.add(clip.id);
@@ -99,6 +111,23 @@ async function pass(skipped: Set<string>): Promise<boolean> {
     report({ done, total });
   }
   return more;
+}
+
+/**
+ * Takes the vectors from the clip's folder when they fit the clip and the
+ * model. Until the model is loaded, either of its precisions will do; if it
+ * turns out to be the other one, the next pass sees that.
+ */
+async function adopt(clip: Clip): Promise<boolean> {
+  const vectors = await clipVectors(clip);
+  if (!vectors) return false;
+  const key = currentModelKey();
+  if (!(key ? [key] : [modelKey('fp16'), modelKey('q4')]).includes(vectors.model)) return false;
+  const current = await getClip(clip.id);
+  if (!current || fingerprint(vectors.model, current) !== vectors.fingerprint) return false;
+  await putIndexEntry({ ...vectors, written: true });
+  emit('event/clips', { ids: [clip.id] });
+  return true;
 }
 
 /**

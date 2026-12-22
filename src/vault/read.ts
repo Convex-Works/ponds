@@ -1,9 +1,11 @@
-// A clip's media bytes for the embedding queue (offscreen document).
+// What the embedding queue reads of a clip: its media bytes and the vectors
+// already in its folder (offscreen document).
 
 import { isVideoClip } from '../shared/clip';
 import { getOutbox, getThumb } from '../shared/db';
-import type { Clip } from '../shared/types';
+import type { Clip, ClipVectors } from '../shared/types';
 import { readVaultFile } from './client';
+import { currentVectors, vectorsPath } from './records';
 
 /**
  * The clip's file: the queued bytes while it is in the outbox, else an
@@ -16,4 +18,9 @@ export async function clipMediaBlob(clip: Clip): Promise<Blob | undefined> {
   const queued = (await getOutbox(clip.id))?.media;
   if (queued) return queued;
   return (isVideoClip(clip) ? undefined : await getThumb(clip.media.sha256)) ?? (await readVaultFile(clip.media.path));
+}
+
+/** The vectors in the clip's folder, unless they are missing, unreadable now or from before the clip changed. */
+export async function clipVectors(clip: Clip): Promise<ClipVectors | undefined> {
+  return currentVectors(clip, await (await readVaultFile(vectorsPath(clip.id)))?.text().catch(() => undefined));
 }

@@ -41,7 +41,8 @@ Decisions a change must not undo by accident:
    folder, plus the outbox. Ponds requires the File System Access API: a browser without it gets
    instructions, with no OPFS fallback and no backup snapshots.
 2. Clip records are JSON in `.ponds/`, and media files stay untouched, metadata included. Vectors
-   stay in IndexedDB: a full re-embed after a reinstall is accepted, with quiet progress shown.
+   sit beside them in `vectors.json`, one file per clip, so a reinstall or a second computer doesn't
+   embed the library again. IndexedDB keeps a copy, since search reads all of them at once.
 3. Nothing runs on a page until the user acts, so installing shows no warning about reading every
    site: `activeTab` and `scripting`, content scripts with `registration: 'runtime'`, no host
    permissions. Two opt-in exceptions, each asked for when the user turns it on: X bookmarks
@@ -188,7 +189,7 @@ Examples:
 - The outbox is the one store that can't be rebuilt, so clearing caches keeps it. A clip leaves
   the outbox only once it is safely in the folder.
 - Changing the model or what `meaningPrompt` produces changes every clip's fingerprint, so every
-  library re-embeds. Make that change on purpose.
+  library re-embeds and rewrites its `vectors.json`. Make that change on purpose.
 
 ## Documentation
 
