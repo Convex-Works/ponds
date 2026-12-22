@@ -1,9 +1,11 @@
-// Ponds' own changes to the vault: writing queued clips (the outbox),
-// editing records and moving deleted clips to the trash. Runs in the
+// Ponds' own changes to the vault: writing queued clips (the outbox) and
+// search vectors, editing records and moving deleted clips to the trash. Runs in the
 // offscreen document only, one change at a time (see service.ts).
 
+import { fingerprint } from '../embedding/fingerprint';
 import { baseName, isVideoClip } from '../shared/clip';
 import {
+  allIndexEntries,
   completeOutbox,
   deleteClips,
   deleteFileEntries,
@@ -12,6 +14,7 @@ import {
   getOutbox,
   listClips,
   listOutbox,
+  markVectorsWritten,
   putClips,
   putFileEntries,
   putThumb,
@@ -19,12 +22,13 @@ import {
 } from '../shared/db';
 import type { ClipPatch } from '../shared/messages';
 import { emit } from '../shared/messages';
+import { modelKey } from '../shared/model';
 import { sha256 } from '../shared/sha256';
-import type { Clip, OutboxEntry } from '../shared/types';
+import type { Clip, ClipVectors, OutboxEntry } from '../shared/types';
 import { videoPoster } from '../shared/video';
-import { alternativePath, ClipFormatError, clipDir, EXTENSIONS, NEW_CLIPS_DIR, TRASH_DIR, validPath, VIEWPORT_FILE } from './format';
-import { copyDir, copyFile, dirAt, isNotFound, readFile, removeDir, removeFile, writeFile } from './fs';
-import { readRecord, writePage, writeRecord, type ClipRecord } from './records';
+import { alternativePath, ClipFormatError, clipDir, EXTENSIONS, NEW_CLIPS_DIR, serializeVectors, TRASH_DIR, validPath, VIEWPORT_FILE } from './format';
+import { copyDir, copyFile, dirAt, exists, isNotFound, readFile, readText, removeDir, removeFile, writeFile } from './fs';
+import { currentVectors, readRecord, recordPath, vectorsPath, writePage, writeRecord, type ClipRecord } from './records';
 
 /**
  * Writes every queued clip to the vault, oldest first, and returns their ids.
@@ -108,6 +112,26 @@ async function freePath(
     }
     if (file.size === 0) return { path };
     if (file.size === media.size && (await sha256(file)) === hash) return { path, existing: file };
+  }
+}
+
+/**
+ * Writes the vectors the folder doesn't have yet. An up-to-date file from the
+ * same model setup stays (another computer got there first), and so does an
+ * fp16 one where this computer can only run q4.
+ */
+export async function saveVectors(root: FileSystemDirectoryHandle, shouldStop: () => boolean = () => false): Promise<void> {
+  const unwritten = (await allIndexEntries()).filter((entry): entry is ClipVectors => entry.state === 'done' && !entry.written);
+  for (const entry of unwritten) {
+    if (shouldStop()) return;
+    const clip = await getClip(entry.id);
+    // Changed since: it's about to be indexed again.
+    if (!clip || entry.fingerprint !== fingerprint(entry.model, clip)) continue;
+    // Still in the outbox, or its folder was just removed: nowhere to put them.
+    if (!(await exists(root, recordPath(clip.id)))) continue;
+    const saved = currentVectors(clip, await readText(root, vectorsPath(clip.id)))?.model;
+    if (saved !== entry.model && saved !== modelKey('fp16')) await writeFile(root, vectorsPath(clip.id), serializeVectors(entry));
+    await markVectorsWritten(entry.id, entry.fingerprint);
   }
 }
 

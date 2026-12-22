@@ -1,6 +1,6 @@
 # Ponds privacy policy
 
-Effective 18 November 2026.
+Effective 22 December 2026.
 
 Ponds is a browser extension that saves what you pick on web pages into a
 library folder on your computer. It has no account, no server and no
@@ -17,10 +17,12 @@ When you clip something, Ponds keeps:
   (author, date, description, site name)
 - the page's main text, so you can search for it
 - what you picked (its text, alt text and nearby headings) and your note
+- the clip's search index: numbers that your computer works out from the clip,
+  so you can find it by meaning
 
 All of it goes into the library folder you chose. The browser also keeps, in
-its own storage on your computer, a copy of each clip's details for listing
-and search, the search index, the search model, and clips waiting to be
+its own storage on your computer, a copy of each clip's details and search
+index for listing and search, the search model, and clips waiting to be
 written to the folder. You can delete any of it: remove clips in Ponds, delete
 files in the folder, or remove the extension, which clears the browser's copy
 and leaves your folder as it is.

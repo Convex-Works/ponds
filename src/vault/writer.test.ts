@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { serializeClip } from './format';
+import { fingerprint } from '../embedding/fingerprint';
+import { EMBEDDING_DIM, modelKey } from '../shared/model';
+import type { Clip, ClipVectors } from '../shared/types';
+import { parseVectors, serializeClip, serializeVectors } from './format';
 import { fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
@@ -288,5 +291,91 @@ describe('records written by Ponds', () => {
     const entry = await written();
     const { content: _, ...record } = entry.clip;
     expect(await vault.text('.ponds/clips/c1/clip.json')).toBe(serializeClip(record));
+  });
+});
+
+describe('saveVectors', () => {
+  const FILE = '.ponds/clips/c1/vectors.json';
+
+  function vectors(clip: Clip, model = modelKey('fp16'), at = 0): ClipVectors {
+    const axis = new Float32Array(EMBEDDING_DIM);
+    axis[at] = 1;
+    return { id: clip.id, fingerprint: fingerprint(model, clip), state: 'done', model, visual: axis, meaning: axis };
+  }
+
+  async function indexed(model?: string) {
+    await written();
+    const all = await load();
+    const clip = (await all.getClip('c1'))!;
+    const entry = vectors(clip, model);
+    await all.putIndexEntry(entry);
+    vault.writes.length = 0;
+    return { ...all, clip, entry };
+  }
+
+  it('writes vectors once, and again after the clip changed', async () => {
+    const { saveVectors, updateClip, getClip, getIndexEntry, putIndexEntry, entry } = await indexed();
+    await saveVectors(vault.handle);
+    expect(parseVectors((await vault.text(FILE))!)).toEqual(entry);
+    expect(await getIndexEntry('c1')).toEqual({ ...entry, written: true });
+    await saveVectors(vault.handle);
+    expect(vault.writes).toEqual([FILE]);
+
+    await updateClip(vault.handle, 'c1', { note: 'New note' }, NOW);
+    const next = vectors((await getClip('c1'))!, undefined, 1);
+    await putIndexEntry(next);
+    await saveVectors(vault.handle);
+    expect(parseVectors((await vault.text(FILE))!)).toEqual(next);
+  });
+
+  it('doesn’t write vectors of a clip that changed since', async () => {
+    const { saveVectors, updateClip, getIndexEntry } = await indexed();
+    await updateClip(vault.handle, 'c1', { note: 'New note' }, NOW);
+    await saveVectors(vault.handle);
+    expect(vault.get(FILE)).toBeUndefined();
+    expect(await getIndexEntry('c1')).not.toHaveProperty('written');
+  });
+
+  it('waits for a queued clip, and keeps trying after a failed write', async () => {
+    const { saveVectors, queueClip, flush, putIndexEntry } = await load();
+    const entry = await outboxEntry({ id: 'c1' });
+    await queueClip(entry);
+    await putIndexEntry(vectors(entry.clip));
+    await saveVectors(vault.handle);
+    expect(vault.paths()).toEqual([]);
+
+    await flush(vault.handle);
+    vault.shared.failWrites.add(FILE);
+    await expect(saveVectors(vault.handle)).rejects.toThrow('Disk full');
+    vault.shared.failWrites.clear();
+    await saveVectors(vault.handle);
+    expect(parseVectors((await vault.text(FILE))!)?.id).toBe('c1');
+  });
+
+  it('leaves an up-to-date file from another computer, and fp16 vectors where only q4 runs', async () => {
+    const { saveVectors, clip, getIndexEntry } = await indexed(modelKey('q4'));
+    const theirs = serializeVectors(vectors(clip, modelKey('fp16'), 5));
+    vault.put(FILE, theirs);
+    await saveVectors(vault.handle);
+    expect(await vault.text(FILE)).toBe(theirs);
+    expect(await getIndexEntry('c1')).toMatchObject({ model: modelKey('q4'), written: true });
+  });
+
+  it.each([
+    ['q4 vectors', (clip: Clip) => serializeVectors(vectors(clip, modelKey('q4')))],
+    ['vectors of the clip before a change', (clip: Clip) => serializeVectors(vectors({ ...clip, note: 'Old' }))],
+    ['a file it can’t read', () => '{"format":'],
+  ])('replaces %s with fp16 ones', async (_what, old) => {
+    const { saveVectors, clip, entry } = await indexed();
+    vault.put(FILE, old(clip));
+    await saveVectors(vault.handle);
+    expect(parseVectors((await vault.text(FILE))!)).toEqual(entry);
+  });
+
+  it('doesn’t bring back the folder of a clip removed outside Ponds', async () => {
+    const { saveVectors } = await indexed();
+    vault.delete('.ponds/clips/c1');
+    await saveVectors(vault.handle);
+    expect(vault.writes).toEqual([]);
   });
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Clip } from '../shared/types';
-import { alternativePath, ClipFormatError, icloudOriginal, newClipPath, parseClip, safeFileName, serializeClip, validPath } from './format';
+import { EMBEDDING_DIM } from '../shared/model';
+import { cosine } from '../shared/search';
+import type { Clip, ClipVectors } from '../shared/types';
+import { alternativePath, ClipFormatError, icloudOriginal, newClipPath, parseClip, parseVectors, safeFileName, serializeClip, serializeVectors, validPath } from './format';
 
 const clip: Clip = {
   id: '0193f2a0-0000-7000-8000-000000000000',
@@ -79,5 +81,30 @@ describe('names', () => {
   it('recognises iCloud placeholders', () => {
     expect(icloudOriginal('.Photo.jpg.icloud')).toBe('Photo.jpg');
     expect(icloudOriginal('Photo.jpg')).toBeUndefined();
+  });
+});
+
+describe('vectors.json', () => {
+  const random = () => {
+    const v = Float32Array.from({ length: EMBEDDING_DIM }, () => Math.random() - 0.5);
+    const norm = Math.hypot(...v);
+    return v.map((x) => x / norm);
+  };
+  const vectors: ClipVectors = { id: 'c1', fingerprint: 'model|hash|text', state: 'done', model: 'model', visual: random(), meaning: random() };
+
+  it('keeps vectors as good as exact, in whole numbers', () => {
+    const text = serializeVectors(vectors);
+    const read = parseVectors(text)!;
+    expect(read).toMatchObject({ id: 'c1', fingerprint: 'model|hash|text', state: 'done', model: 'model' });
+    expect(cosine(read.visual, vectors.visual)).toBeCloseTo(1, 3);
+    expect(cosine(read.meaning, vectors.meaning)).toBeCloseTo(1, 3);
+    expect(JSON.parse(text).visual.every(Number.isInteger)).toBe(true);
+  });
+
+  it('refuses what it can’t use', () => {
+    const json = JSON.parse(serializeVectors(vectors));
+    for (const bad of ['', '{', 'null', ...[{ version: 2 }, { format: 'x' }, { id: 1 }, { visual: [1, 2] }, { meaning: json.meaning.map(() => 0) }, { meaning: json.meaning.map(String) }].map((over) => JSON.stringify({ ...json, ...over }))]) {
+      expect(parseVectors(bad)).toBeUndefined();
+    }
   });
 });

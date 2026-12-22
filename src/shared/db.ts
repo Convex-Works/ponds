@@ -16,7 +16,7 @@ interface PondsDB extends DBSchema {
   files: { key: string; value: FileEntry };
   /** Display copies of large or unusual images, and video posters, by SHA-256. */
   thumbs: { key: string; value: { sha256: string; blob: Blob } };
-  /** Search vectors (or failures) per clip id. */
+  /** Search vectors (or failures) per clip id; vectors not in the vault yet have no `written`. */
   index: { key: string; value: IndexEntry };
   outbox: { key: string; value: OutboxEntry };
 }
@@ -195,6 +195,14 @@ export async function getIndexEntry(id: string): Promise<IndexEntry | undefined>
 
 export async function putIndexEntry(entry: IndexEntry): Promise<void> {
   await (await db()).put('index', entry);
+}
+
+/** Notes that the vault has the clip's vectors, unless they were replaced meanwhile. */
+export async function markVectorsWritten(id: string, fingerprint: string): Promise<void> {
+  const tx = (await db()).transaction('index', 'readwrite');
+  const entry = await tx.store.get(id);
+  if (entry?.state === 'done' && entry.fingerprint === fingerprint) await tx.store.put({ ...entry, written: true });
+  await tx.done;
 }
 
 export async function allIndexEntries(): Promise<IndexEntry[]> {

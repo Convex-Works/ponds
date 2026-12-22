@@ -33,7 +33,7 @@ FIND IT AGAIN
 • Search by meaning runs on your computer after a one-time download of up to 900 MB, and needs WebGPU. Without it, search by words still works.
 
 YOUR LIBRARY IS A FOLDER
-Your library is a folder you choose, like an Obsidian vault. Clips are ordinary image files you can open, rename, move and back up, and Ponds keeps its notes about them in a hidden .ponds folder, in an open, documented format. Removing Ponds never touches the folder: reinstall, choose the same folder, and your library comes back. A folder in iCloud Drive, Dropbox or another sync service works too.
+Your library is a folder you choose, like an Obsidian vault. Clips are ordinary image files you can open, rename, move and back up, and Ponds keeps its notes about them in a hidden .ponds folder, in an open, documented format. Removing Ponds never touches the folder: reinstall, choose the same folder, and your library comes back, search index included. A folder in iCloud Drive, Dropbox or another sync service works too.
 
 PRIVATE BY DESIGN
 • No account, no telemetry, no analytics. Ponds never uploads your clips, your notes or your searches.
@@ -91,7 +91,7 @@ Ponds saves what the user picks on a web page into a private visual library, a f
 | `activeTab` | When the user presses the Ponds shortcut, clicks the toolbar button or chooses Save Image to Ponds, Ponds needs that one tab to show its selector and take a screenshot of what the user picked. No site access is requested at install. |
 | `scripting` | Injects the selector, the note panel and the page-text reader into the tab the user acted on, only after that action. With the optional X bookmarks setting on, it registers two scripts on x.com, and unregisters them when the setting is turned off. |
 | `storage` | Keeps the user's settings, such as crop padding and whether X bookmarks are on, and the progress of an X bookmarks sync. |
-| `unlimitedStorage` | The search model (up to 900 MB, downloaded once), the search index, display copies of large images and clips waiting to be written to the library folder are kept in the browser so search works offline. Together they exceed the default quota. |
+| `unlimitedStorage` | The search model (up to 900 MB, downloaded once), a copy of the search index, display copies of large images and clips waiting to be written to the library folder are kept in the browser so search works offline. Together they exceed the default quota. |
 | `offscreen` | Search by meaning runs its model with WebGPU and WebAssembly in an offscreen document, since the service worker can't. The same document writes clips to the user's library folder. |
 | `favicon` | Shows each clip's site icon from Chrome's own favicon cache, so the library never fetches anything from the source site. |
 | `contextMenus` | Adds "Save Image to Ponds" to the right-click menu on images, and "Save Video to Ponds" on videos. |

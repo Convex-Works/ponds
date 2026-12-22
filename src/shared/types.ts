@@ -135,6 +135,8 @@ export type IndexEntry =
       visual: Float32Array;
       /** Image + note + page/element context: "is about the same thing". L2-normalised. */
       meaning: Float32Array;
+      /** The clip's folder has vectors for this fingerprint. Absent: still to be written (vault/writer.ts `saveVectors`). */
+      written?: true;
     }
   | { id: string; fingerprint: string; state: 'failed'; error: string };
 

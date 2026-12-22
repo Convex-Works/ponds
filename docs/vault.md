@@ -13,8 +13,9 @@ This is the same posture as an Obsidian vault:
   (desktop Chrome, Edge and other Chromium browsers; Brave behind a flag).
   Browsers without it are not supported.
 - **The folder is the source of truth.** Uninstalling Ponds never touches it.
-  Reinstalling means choosing the same folder; the cache is rebuilt and the
-  search index re-computed, with a quiet progress line in the library.
+  Reinstalling means choosing the same folder; the cache is rebuilt, and the
+  search index is read from the clips' `vectors.json` files. Ponds computes
+  only what is missing, with a quiet progress line in the library.
 - **Changes made outside Ponds are first-class.** Images and videos dropped
   into the folder become clips. Renames, moves and edits are picked up.
 - **Deleting from Ponds moves files to `.ponds/trash/`**, kept for 30 days.
@@ -32,6 +33,7 @@ This is the same posture as an Obsidian vault:
       clip.json                            ← the clip record (below)
       viewport.webp                        ← full screenshot behind a crop
       page.md                              ← page text at capture time
+      vectors.json                         ← search vectors (below)
     trash/<deletedAtMs>-<id>/
       <media file name>
       clip/…                               ← the clip folder as it was
@@ -112,6 +114,38 @@ Rules for anyone reading or writing these files, Ponds included:
 - Files are written whole (`createWritable` commits on close). `clip.json` is
   written last, so a record never points at a missing viewport or page text.
 
+## `vectors.json`, format `ponds.vectors` version 1
+
+What search by meaning compares, computed from the clip by
+[EmbeddingGemma 2](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX).
+It appears once the clip is indexed, some time after `clip.json`.
+
+```json
+{ "format": "ponds.vectors", "version": 1, "id": "0193f2a0-…", "model": "onnx-community/embeddinggemma-2-ONNX@daa72c51…#fp16", "fingerprint": "…", "visual": [112, -87, …], "meaning": [-301, 45, …] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The clip's id. |
+| `model` | Model repository, commit and precision (`fp16` or `q4`). Only vectors from the same repository and commit can be compared. |
+| `fingerprint` | What the vectors were computed from: `model`, the media file's SHA-256 and a hash of the text the model saw, joined by `\|`. |
+| `visual` | The image or video alone: "looks like this". |
+| `meaning` | The image or video with the note, title, page details and opening of the page text: "is about this". |
+
+Each vector is 768 whole numbers: a vector of length 1, times 10,000 and
+rounded. The dot product of two of them divided by 100,000,000 is their
+cosine similarity. To search, embed `task: search result | query: <words>`
+with the same model and compare it with `meaning`.
+
+Unlike the record, this file only holds what can be computed again:
+
+- Ponds uses it only when `fingerprint` fits the clip as it is now, and
+  replaces it whole when it doesn't or can't be read.
+- An up-to-date file from the same model and precision is left alone, so two
+  computers sharing a folder don't keep rewriting it. A computer that can only
+  run `q4` never replaces up-to-date `fp16` vectors; it keeps its own in the
+  browser.
+
 ### Extending the format
 
 New per-clip data goes in new files or folders inside the clip's folder, and
@@ -149,10 +183,11 @@ A scan shows what it already knows and hashes the rest in the background
 ## What the browser keeps
 
 IndexedDB `ponds-cache` (`src/shared/db.ts`) holds caches Ponds rebuilds from
-the vault, search vectors among them. The one exception is the outbox: new
+the vault, a copy of the search vectors among them. The one exception is the outbox: new
 clips not yet written to the vault. Captures go there first so saving is
 instant even when folder access has to be renewed, and they are written as
-soon as Ponds can reach the folder.
+soon as Ponds can reach the folder. Vectors made while it can't be reached
+wait in the same database, and are written with the next scan.
 
 ## Watching for changes
 
