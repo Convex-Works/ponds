@@ -22,19 +22,30 @@ export function postSource(post: XPost): PageMeta {
   };
 }
 
-/** What tells one post's clip from another: its picture or video file, or for a post without any, the post. */
-export function clipKey(clip: Pick<Clip, 'mediaUrl' | 'source'>): string | undefined {
-  return clip.mediaUrl ?? clip.source?.url;
+/** Two posts can share a media URL. The post ID keeps both sources and survives a handle change. */
+export function clipsByPost(clips: Pick<Clip, 'mediaUrl' | 'source'>[]): Map<string, Set<string | undefined>> {
+  const saved = new Map<string, Set<string | undefined>>();
+  for (const clip of clips) {
+    const id = clip.source?.url.match(/^https:\/\/x\.com\/\w+\/status\/(\d+)/)?.[1];
+    if (!id) continue;
+    const known = saved.get(id) ?? new Set<string | undefined>();
+    known.add(clip.mediaUrl);
+    saved.set(id, known);
+  }
+  return saved;
 }
 
 /**
  * The clips a post should have and doesn't yet: one per picture or video, or
- * for a post without any, one card with its text (`null`). A video is clipped
- * when the library has any of its files or its still.
+ * for a post without any, one card with its text (`null`). With videos on, a
+ * still doesn't count as the video, but any of its MP4 variants does.
  */
-export function missingClips(post: XPost, known: Set<string | undefined>): (XMedia | null)[] {
-  if (post.media.length) return post.media.filter((media) => !known.has(media.url) && !media.video?.variants.some((v) => known.has(v.url)));
-  return known.has(postSource(post).url) ? [] : [null];
+export function missingClips(post: XPost, known: Set<string | undefined>, videos = false): (XMedia | null)[] {
+  if (post.media.length) return post.media.filter(({ url, video }) => {
+    if (video?.variants.some((v) => known.has(v.url))) return false;
+    return !known.has(url) || (videos && !!video && !!videoFile(video));
+  });
+  return known.has(undefined) ? [] : [null];
 }
 
 /**

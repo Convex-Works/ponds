@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTimeline } from './timeline';
+import { initialBookmarks, isBookmarkTimeline, parseTimeline } from './timeline';
 
 const user = { rest_id: '42', core: { screen_name: 'Ada', name: 'Ada L' } };
 const tweet = (id: string, legacy: object = {}, rest: object = {}) => ({
@@ -14,6 +14,21 @@ const page = (...entries: object[]) => ({
   data: { bookmark_timeline_v2: { timeline: { instructions: [{ type: 'TimelineAddEntries', entries }] } } },
 });
 const cursor = { entryId: 'cursor-bottom-1', content: { cursorType: 'Bottom', value: 'next' } };
+
+it('reads embedded bookmarks without running inline code or picking up unrelated data', () => {
+  const text = 'An "escaped" quote and a backslash \\';
+  const embedded = JSON.stringify(JSON.stringify(page(entry(tweet('42', { full_text: text })), cursor)));
+  expect(initialBookmarks('push(' + embedded + ');other()')?.posts[0]?.text).toBe(text);
+  expect(initialBookmarks(embedded.slice(0, -2))?.recognized).toBe(false);
+  expect(initialBookmarks('push("{\\"data\\":{\\"home\\":{}}}")')).toBeUndefined();
+});
+
+it('recognizes bookmark pages and errors without treating unrelated timelines as bookmarks', () => {
+  expect(isBookmarkTimeline('BookmarkTimeline', null)).toBe(true);
+  expect(isBookmarkTimeline('Bookmarks', null)).toBe(true);
+  expect(isBookmarkTimeline('RenamedQuery', page(entry(tweet('1'))))).toBe(true);
+  expect(isBookmarkTimeline('HomeTimeline', { data: { home: { timeline: { instructions: [] } } } })).toBe(false);
+});
 
 describe('parseTimeline', () => {
   it('reads a post and its pictures, dropping the link X appends for them', () => {
@@ -31,6 +46,13 @@ describe('parseTimeline', () => {
         media: [{ url: 'https://pbs.twimg.com/media/a.jpg', alt: 'A chair' }],
       },
     ]);
+  });
+
+  it('reads short posts on BookmarkTimeline when the text and timestamp are in details', () => {
+    const result = tweet('42', {}, { legacy: {}, details: { full_text: 'Short post', created_at_ms: '1738576800000' } });
+    expect(parseTimeline(page(entry(result))).posts[0]).toMatchObject({
+      id: '42', text: 'Short post', published: '2025-02-03T10:00:00.000Z',
+    });
   });
 
   it('reads the MP4 files of a video and a GIF, and nothing else', () => {
@@ -123,7 +145,7 @@ describe('parseTimeline', () => {
 
     const last = { __typename: 'TimelineAddEntries', entries: [{ entry_id: 'x', content: { cursor_type: 'Top', value: 't' } }] };
     expect(parseTimeline({ timeline: { instructions: [last] } }).end).toBe(true);
-    expect(parseTimeline(page(entry({ ...current, core: undefined }))).posts).toEqual([]);
+    expect(parseTimeline(page(entry({ ...current, core: undefined })))).toMatchObject({ posts: [], unreadable: 1 });
   });
 
   it('takes the original of a repost in the current format', () => {

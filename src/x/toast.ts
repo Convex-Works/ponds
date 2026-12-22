@@ -141,6 +141,7 @@ function render(card: Card, content: ToastContent): void {
     const line = document.createElement('div');
     line.className = 'detail';
     line.textContent = detail;
+    if (closable) line.style.whiteSpace = 'normal';
     text.append(line);
   }
   parts.push(text);

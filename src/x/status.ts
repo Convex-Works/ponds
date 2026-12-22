@@ -13,13 +13,21 @@ export interface Status {
 const count = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
 
 export function syncStatus(sync: XSync): Status {
-  const added = `${count(sync.saved, 'clip')} added`;
-  const result = sync.failed ? `${added} · ${count(sync.failed, 'clip')} couldn’t be saved` : added;
-  if (sync.state === 'failed') return { title: 'Sync didn’t finish', detail: `${sync.error} ${added}`, tone: 'danger' };
-  if (sync.state === 'done') return { title: 'X bookmarks synced', detail: result };
-  if (sync.state === 'stopped') return { title: 'Sync stopped', detail: result };
-  if (sync.paused) return { title: 'Sync paused', detail: `Go back to the X tab to carry on. ${added}` };
-  return { title: 'Syncing X bookmarks', detail: `${count(sync.read, 'post')} read · ${added}` };
+  const progress = `${count(sync.read, 'post')} read · ${count(sync.saved, 'clip')} added`;
+  const result = [
+    progress,
+    sync.unreadable && `${count(sync.unreadable, 'post')} couldn’t be read`,
+    sync.stills && `${count(sync.stills, 'video')} kept as a still`,
+    sync.failed && `${count(sync.failed, 'clip')} couldn’t be saved`,
+  ].filter(Boolean).join(' · ');
+  if (sync.state === 'failed') return { title: 'Sync didn’t finish', detail: `${sync.error} ${result}`, tone: 'danger' };
+  if (sync.state === 'done') {
+    if (sync.unreadable || sync.failed) return { title: 'Some bookmarks were missed', detail: result, tone: 'danger' };
+    return { title: 'X bookmarks synced', detail: result };
+  }
+  if (sync.state === 'stopped') return { title: 'Sync stopped', detail: sync.error ? `${sync.error} ${result}` : result };
+  if (sync.paused) return { title: 'Sync paused', detail: `Go back to the X tab to carry on. ${result}` };
+  return { title: 'Syncing X bookmarks', detail: result };
 }
 
 export function clippedStatus({ saved, failed, longestVideo = 0 }: XClipped, text: string): Status {

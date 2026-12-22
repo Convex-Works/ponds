@@ -71,6 +71,8 @@ export type IndexingProgress =
 
 /** A sync of the user's X bookmarks. Lasts until the browser closes. */
 export interface XSync {
+  unreadable?: number;
+  stills?: number;
   state: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
   /** Posts X has sent, then clips added and clips that couldn't be, so far. */
   read: number;
@@ -84,6 +86,7 @@ export interface XSync {
 
 /** What became of one bookmarked post. */
 export interface XClipped {
+  stills?: number;
   saved: number;
   failed: number;
   /** The first clip it added. */
@@ -175,7 +178,7 @@ export interface Requests {
   /** A post was bookmarked on X, without `post` if X's page never showed it to Ponds. `null`: clipping these is off. */
   'x/bookmarked': { to: 'background'; post?: XPost; response: XClipped | null };
   /** X sent a page of the bookmarks list. `end`: it's the last. */
-  'x/page': { to: 'background'; posts: XPost[]; end: boolean; error?: string; response: void };
+  'x/page': { to: 'background'; posts: XPost[]; end: boolean; unreadable?: number; error?: string; response: void };
   /** The sync this tab is scrolling, if any. Answers after the pages already sent are saved. */
   'x/tick': { to: 'background'; hidden: boolean; stalled: boolean; response: XSync | null };
   'x/sync/status': { to: 'background'; response: XSync };

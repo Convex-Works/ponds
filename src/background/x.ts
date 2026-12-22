@@ -10,12 +10,12 @@
 
 import { browser } from 'wxt/browser';
 import { getVaultConfig, listClips } from '@/shared/db';
-import { emit, emitToTab, handle, type XClipped, type XSync } from '@/shared/messages';
+import { emit, emitToTab, handle, type RequestMessage, type XClipped, type XSync } from '@/shared/messages';
 import { uuidv7 } from '@/shared/ids';
 import { getSettings, watchSettings } from '@/shared/settings';
 import { probeVideo } from '@/shared/video';
 import { renderCard } from '@/x/card';
-import { clipKey, missingClips, postSource, videoFile, X_ACCESS } from '@/x/post';
+import { clipsByPost, missingClips, postSource, videoFile, X_ACCESS } from '@/x/post';
 import type { XMedia, XPost } from '@/x/timeline';
 import { queue, vaultOrOnboarding } from './capture';
 import { fetchImage } from './capture/fetch-image';
@@ -45,14 +45,14 @@ export function setupX(): void {
     'x/sync/stop': () =>
       serial(async () => {
         const sync = await readSync();
-        return sync.state === 'running' ? finish(sync, 'stopped') : sync;
+        return sync.state === 'running' ? finish(sync, 'stopped', 'Stop was pressed.') : sync;
       }),
   });
 
   browser.tabs.onRemoved.addListener((tabId) => {
     void serial(async () => {
       const sync = await readSync();
-      if (sync.state === 'running' && sync.tabId === tabId) await finish(sync, 'stopped');
+      if (sync.state === 'running' && sync.tabId === tabId) await finish(sync, 'stopped', 'The X tab closed.');
     });
   });
 
@@ -101,13 +101,18 @@ async function fetchPostVideo(media: XMedia) {
 /** Saves what's missing from `posts`, and says how many clips were saved and how many couldn't be. */
 async function clipPosts(posts: XPost[]): Promise<XClipped> {
   const [{ clipXVideos }, clips] = await Promise.all([getSettings(), listClips()]);
-  const known = new Set(clips.map(clipKey));
+  const saved = clipsByPost(clips);
   const result: XClipped = { saved: 0, failed: 0 };
   for (const post of posts) {
     const source = postSource(post);
-    for (const media of missingClips(post, known)) {
+    const known = saved.get(post.id) ?? new Set<string | undefined>();
+    for (const media of missingClips(post, known, clipXVideos)) {
       try {
         const video = clipXVideos && media ? await fetchPostVideo(media) : undefined;
+        if (!video && media && known.has(media.url)) {
+          result.stills = (result.stills ?? 0) + 1;
+          continue;
+        }
         const file = video ?? (media ? await fetchMedia(media.url) : await renderCard(post));
         if (!file) throw new Error(`Couldn't fetch ${media?.url}`);
         const now = Date.now();
@@ -125,6 +130,7 @@ async function clipPosts(posts: XPost[]): Promise<XClipped> {
           },
           file,
         );
+        if (clipXVideos && media?.video && !video) result.stills = (result.stills ?? 0) + 1;
         result.saved++;
         result.clipId ??= clip.id;
         if (video) result.longestVideo = Math.max(result.longestVideo ?? 0, video.duration);
@@ -175,15 +181,22 @@ async function finish(sync: XSync, state: 'done' | 'stopped' | 'failed', error?:
   return finished;
 }
 
-async function syncPage(page: { posts: XPost[]; end: boolean; error?: string }, tabId: number | undefined): Promise<void> {
+async function syncPage(page: RequestMessage<'x/page'>, tabId: number | undefined): Promise<void> {
   const sync = await readSync();
   if (sync.state !== 'running' || sync.tabId !== tabId) return;
   if (page.error) {
     await finish(sync, 'failed', page.error);
     return;
   }
-  const { saved, failed } = await clipPosts(page.posts);
-  const next = await writeSync({ ...sync, read: sync.read + page.posts.length, saved: sync.saved + saved, failed: sync.failed + failed });
+  const { saved, failed, stills = 0 } = await clipPosts(page.posts);
+  const next = await writeSync({
+    ...sync,
+    read: sync.read + page.posts.length,
+    saved: sync.saved + saved,
+    failed: sync.failed + failed,
+    stills: (sync.stills ?? 0) + stills,
+    unreadable: (sync.unreadable ?? 0) + (page.unreadable ?? 0),
+  });
   if (page.end) await finish(next, 'done');
 }
 
@@ -192,7 +205,9 @@ async function tick(tabId: number | undefined, hidden: boolean, stalled: boolean
   const sync = await readSync();
   if (sync.state !== 'running' || sync.tabId !== tabId) return null;
   if (stalled) {
-    await finish(sync, 'failed', 'X stopped sending bookmarks. Check you’re signed in, then sync again to carry on.');
+    await finish(sync, 'failed', sync.read
+      ? 'X stopped sending bookmarks. Sync again to carry on.'
+      : 'Ponds received no bookmarks. Check that the X tab shows your bookmarks and try again.');
     return null;
   }
   return hidden === !!sync.paused ? sync : writeSync({ ...sync, paused: hidden });
