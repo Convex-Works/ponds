@@ -147,6 +147,11 @@ async function sync(): Promise<void> {
     const result = await scan(root, {
       ...scanOptions,
       shouldStop,
+      onRecordsRead: async (count) => {
+        if (damaged === count || shouldStop()) return;
+        damaged = count;
+        await refresh();
+      },
       // Only hashing is worth showing: a routine scan that finds nothing to hash stays quiet.
       onProgress: (done, total) => {
         scanning = { done, total };
@@ -154,7 +159,6 @@ async function sync(): Promise<void> {
       },
     });
     if (result.stopped) return again(gen);
-    damaged = result.damaged;
   } catch (error) {
     console.warn('[ponds] vault sync failed', error);
   } finally {

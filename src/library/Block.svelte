@@ -28,11 +28,13 @@
     if (near && !held) {
       held = true;
       const mine = ++token;
-      acquireImage(clip, 'image').then((url) => {
+      const requested = clip;
+      acquireImage(requested, 'image').then((url) => {
         if (!url && mine === token) held = false; // a miss holds nothing
         if (mine !== token) return;
         src = url;
         failed = !url;
+        if (!url && visible && requested !== clip) show(true);
       });
     } else if (!near) {
       hide();
@@ -47,8 +49,9 @@
     src = undefined;
   }
 
-  // An image that couldn't be read (folder locked) is tried again once the folder is back.
+  // The scan can publish a clip before its poster. A clip update or renewed access retries a miss.
   $effect(() => {
+    void clip;
     void library.reconnected;
     untrack(() => {
       if (visible && failed) show(true);

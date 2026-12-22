@@ -56,6 +56,8 @@ export interface ScanOptions {
    * scan that has nothing to hash.
    */
   onProgress?: (done: number, total: number) => void;
+  /** Record health is known before hashing files and generating previews. */
+  onRecordsRead?: (damaged: number) => Promise<void>;
   now?: () => number;
 }
 
@@ -176,6 +178,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
     }
   }
 
+  await options.onRecordsRead?.(damaged.size);
   const recordAt = new Map<string, ClipRecord>();
   for (const record of [...records.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     if (!recordAt.has(record.media.path)) recordAt.set(record.media.path, record);
