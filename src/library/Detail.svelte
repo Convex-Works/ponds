@@ -3,7 +3,8 @@
   import { baseName } from '../shared/clip';
   import { getClip } from '../shared/db';
   import { faviconUrl } from '../shared/favicon';
-  import { formatName, imageTypeOf } from '../shared/image';
+  import { isVideoClip } from '../shared/clip';
+  import { formatName, mediaTypeOf } from '../shared/media';
   import type { Clip } from '../shared/types';
   import { TRASH_DAYS } from '../vault/format';
   import { clipLabel, exactTime, fileSummary, folderOf, formatPublished, relativeTime } from './format';
@@ -57,10 +58,11 @@
   });
 
   const isFile = $derived(clip?.kind === 'file');
-  const folder = $derived(clip ? folderOf(clip.image.path) : '');
+  const video = $derived(!!clip && isVideoClip(clip));
+  const folder = $derived(clip ? folderOf(clip.media.path) : '');
   const source = $derived(clip?.source);
 
-  /** Opens the clip's image file, untouched, in a new tab. */
+  /** Opens the clip's file, untouched, in a new tab. */
   async function openOriginal(clip: Clip) {
     openFailed = false;
     const blob = await originalFile(clip);
@@ -111,14 +113,14 @@
 {:else if !clip}
   <div class="px-4 py-24 sm:px-8">
     <p class="text-base text-ink">This clip isn’t in your library.</p>
-    <p class="mt-1 text-sm text-muted">It may have been deleted, or its image file moved out of the folder.</p>
+    <p class="mt-1 text-sm text-muted">It may have been deleted, or its file moved out of the folder.</p>
     <a href={HOME_HASH} class="mt-6 inline-block text-sm text-ink underline underline-offset-4">Back to the library</a>
   </div>
 {:else}
   <article class="px-4 pt-6 sm:px-8" aria-label={clipLabel(clip)}>
     <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-label="Clip">
-        {#key `${clip.id}:${clip.image.sha256}`}
+        {#key `${clip.id}:${clip.media.sha256}`}
           <Stage {clip} bind:zoomed bind:this={stage} />
         {/key}
         <div class="mt-3 flex h-6 items-center text-xs text-muted">
@@ -129,7 +131,7 @@
             </button>
           {:else if clip.kind !== 'page'}
             <span class="text-faint"
-              >{fileSummary(clip.image.width, clip.image.height, clip.image.size, formatName(imageTypeOf({ type: '', name: clip.image.path }) ?? ''))}</span
+              >{fileSummary(clip.media.width, clip.media.height, clip.media.size, formatName(mediaTypeOf({ type: '', name: clip.media.path }) ?? ''))}</span
             >
           {/if}
         </div>
@@ -146,8 +148,8 @@
 
         {#if isFile || !source}
           <div class="flex flex-col gap-2">
-            <p class="text-sm leading-snug break-all text-ink">{baseName(clip.image.path)}</p>
-            <span class="truncate text-xs text-muted" title={clip.image.path}>{folder || library.vault?.name || 'Library folder'}</span>
+            <p class="text-sm leading-snug break-all text-ink">{baseName(clip.media.path)}</p>
+            <span class="truncate text-xs text-muted" title={clip.media.path}>{folder || library.vault?.name || 'Library folder'}</span>
           </div>
         {:else}
           <div class="flex flex-col gap-2">
@@ -200,7 +202,7 @@
           {#if !isFile}
             <div>
               <dt>File</dt>
-              <dd title={clip.image.path}>{clip.image.path}</dd>
+              <dd title={clip.media.path}>{clip.media.path}</dd>
             </div>
           {/if}
         </dl>
@@ -219,7 +221,7 @@
               <button type="button" class="btn btn-primary" onclick={() => openOriginal(clip)}>Open original</button>
             {:else}
               <a href={source.url} target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open source</a>
-              <button type="button" class="btn" onclick={() => openOriginal(clip)}>Open image</button>
+              <button type="button" class="btn" onclick={() => openOriginal(clip)}>{video ? 'Open video' : 'Open image'}</button>
             {/if}
             <button type="button" class="btn" onclick={() => (confirming = true)}>Delete</button>
           {/if}
@@ -227,7 +229,7 @@
             <p class="w-full text-xs text-danger" role="alert">The clip wasn’t deleted. Try again.</p>
           {/if}
           {#if openFailed}
-            <p class="w-full text-xs text-muted" role="alert">The image file can’t be read right now.</p>
+            <p class="w-full text-xs text-muted" role="alert">The {video ? 'video' : 'image'} file can’t be read right now.</p>
           {/if}
         </div>
       </aside>

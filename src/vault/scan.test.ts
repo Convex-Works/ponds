@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { sha256 } from '../shared/sha256';
 import { serializeClip } from './format';
-import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry } from './test-helpers';
+import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
 
@@ -27,11 +27,10 @@ async function load() {
   return { ...db, run, emit: vi.mocked(emit) };
 }
 
-/** A record on disk for an image already in the vault, plus any extra fields. */
+/** A record on disk for a file already in the vault, plus any extra fields. */
 async function writeRecord(id: string, path: string, extra: Record<string, unknown> = {}, overrides = {}) {
   const file = vault.get(path)!;
-  const { width, height } = await fakeDecode(file);
-  const record = clip({ id, image: { path, sha256: await sha256(file), size: file.size, width, height }, ...overrides });
+  const record = clip({ id, media: { path, sha256: await sha256(file), size: file.size, ...(await fakeDecode(file)) }, ...overrides });
   vault.put(`.ponds/clips/${id}/clip.json`, serializeClip(record, extra));
   return record;
 }
@@ -43,9 +42,9 @@ describe('scan', () => {
     const first = await run();
     const clips = await listClips();
     expect(clips).toHaveLength(1);
-    expect(clips[0]).toMatchObject({ kind: 'file', note: '', createdAt: NOW, updatedAt: NOW, content: '', image: { path: 'moodboard/Blue Chair.png', width: 100, height: 80 } });
+    expect(clips[0]).toMatchObject({ kind: 'file', note: '', createdAt: NOW, updatedAt: NOW, content: '', media: { path: 'moodboard/Blue Chair.png', width: 100, height: 80 } });
     expect(first.changed).toEqual([clips[0]!.id]);
-    expect(await vault.json(`.ponds/clips/${clips[0]!.id}/clip.json`)).toMatchObject({ format: 'ponds.clip', kind: 'file', image: { path: 'moodboard/Blue Chair.png' } });
+    expect(await vault.json(`.ponds/clips/${clips[0]!.id}/clip.json`)).toMatchObject({ format: 'ponds.clip', kind: 'file', media: { path: 'moodboard/Blue Chair.png' } });
 
     const writes = vault.writes.length;
     const second = await run(NOW + 1000);
@@ -61,7 +60,7 @@ describe('scan', () => {
     vault.put('broken.png', 'not an image');
     vault.put('Folder.png/inside.jpg', imageBytes(10, 10, 'inside'));
     await run();
-    expect((await listClips()).map((c) => c.image.path)).toEqual(['Folder.png/inside.jpg']);
+    expect((await listClips()).map((c) => c.media.path)).toEqual(['Folder.png/inside.jpg']);
   });
 
   it('follows a renamed file, keeping the note and unknown fields', async () => {
@@ -73,9 +72,9 @@ describe('scan', () => {
     const result = await run(NOW + 5000);
     expect(result.changed).toEqual(['c1']);
     const json = await vault.json('.ponds/clips/c1/clip.json');
-    expect(json).toMatchObject({ id: 'c1', note: 'My note', image: { path: 'moved/b.png' }, comments: ['keep me'], plugin: { x: 1 } });
+    expect(json).toMatchObject({ id: 'c1', note: 'My note', media: { path: 'moved/b.png' }, comments: ['keep me'], plugin: { x: 1 } });
     expect(json.updated).toBe(new Date(NOW + 5000).toISOString());
-    expect((await getClip('c1'))?.image.path).toBe('moved/b.png');
+    expect((await getClip('c1'))?.media.path).toBe('moved/b.png');
   });
 
   it('picks up an edited file: new hash and size, same clip', async () => {
@@ -86,7 +85,7 @@ describe('scan', () => {
     vault.put('a.png', imageBytes(300, 200, 'version 2'));
     await run(NOW + 1);
     const edited = await getClip('c1');
-    expect(edited?.image).toEqual({ path: 'a.png', sha256: await sha256(vault.get('a.png')!), size: vault.get('a.png')!.size, width: 300, height: 200 });
+    expect(edited?.media).toEqual({ path: 'a.png', sha256: await sha256(vault.get('a.png')!), size: vault.get('a.png')!.size, width: 300, height: 200 });
     expect(await listClips()).toHaveLength(1);
   });
 
@@ -115,7 +114,7 @@ describe('scan', () => {
     vault.put('b.png', imageBytes(100, 80, 'v2'));
     await run();
     const clips = await listClips();
-    expect(clips.map((c) => [c.kind, c.image.path])).toEqual([['file', 'b.png']]);
+    expect(clips.map((c) => [c.kind, c.media.path])).toEqual([['file', 'b.png']]);
     expect(vault.get('.ponds/clips/c1/clip.json')).toBeDefined();
   });
 
@@ -126,8 +125,8 @@ describe('scan', () => {
     vault.put('a copy.png', imageBytes());
     await run();
     const clips = await listClips();
-    expect(clips.map((c) => c.image.path).sort()).toEqual(['a copy.png', 'a.png']);
-    expect(clips.find((c) => c.image.path === 'a.png')?.id).toBe('c1');
+    expect(clips.map((c) => c.media.path).sort()).toEqual(['a copy.png', 'a.png']);
+    expect(clips.find((c) => c.media.path === 'a.png')?.id).toBe('c1');
   });
 
   it('leaves a damaged record alone and creates nothing until it is fixed', async () => {
@@ -173,7 +172,7 @@ describe('scan', () => {
     vault.put('photos/.a.png.icloud', 'bplist');
     const result = await run();
     expect(result.changed).toEqual([]);
-    expect((await getClip('c1'))?.image).toEqual(record.image);
+    expect((await getClip('c1'))?.media).toEqual(record.media);
   });
 
   it('keeps a clip whose file can’t be read right now', async () => {
@@ -201,7 +200,7 @@ describe('scan', () => {
     const { run, queueClip, listClips, getOutbox } = await load();
     const entry = await outboxEntry({ id: 'q1', path: 'Clips/q.png' });
     await queueClip(entry);
-    vault.put('Clips/q.png', entry.image); // written before the write was cut short
+    vault.put('Clips/q.png', entry.media); // written before the write was cut short
     vault.put('.ponds/clips/q1/clip.json', 'half');
     const result = await run();
     expect(result.damaged).toBe(0);
@@ -235,7 +234,7 @@ describe('scan', () => {
     vault.delete('.ponds/clips/c1');
     await run();
     expect(await getClip('c1')).toBeUndefined();
-    expect((await listClips()).map((c) => [c.kind, c.image.path])).toEqual([['file', 'a.png']]);
+    expect((await listClips()).map((c) => [c.kind, c.media.path])).toEqual([['file', 'a.png']]);
   });
 
   it('hashes only files whose size or modified time changed', async () => {
@@ -257,13 +256,49 @@ describe('scan', () => {
     vault.put('small.png', imageBytes(100, 100, 'small'));
     vault.put('icon.bmp', imageBytes(32, 32, 'bmp', ''));
     await run();
-    const big = (await listClips()).find((c) => c.image.path === 'big.png')!;
-    expect(await (await getThumb(big.image.sha256))?.text()).toBe('thumb:4000x3000');
+    const big = (await listClips()).find((c) => c.media.path === 'big.png')!;
+    expect(await (await getThumb(big.media.sha256))?.text()).toBe('thumb:4000x3000');
     expect(await thumbHashes()).toHaveLength(2); // big.png and the BMP
 
     vault.delete('big.png');
     await run();
-    expect(await getThumb(big.image.sha256)).toBeUndefined();
+    expect(await getThumb(big.media.sha256)).toBeUndefined();
+  });
+
+  it('turns a video into a clip with its length, and gives it a poster', async () => {
+    const { run, listClips, getThumb, allFileEntries } = await load();
+    vault.put('reel/Turntable.mov', videoBytes(1080, 1920, 7.5, 'mov', 'video/quicktime'));
+    await run();
+    const [video] = await listClips();
+    expect(video).toMatchObject({ kind: 'file', media: { path: 'reel/Turntable.mov', width: 1080, height: 1920, duration: 7.5 } });
+    expect(await vault.json(`.ponds/clips/${video!.id}/clip.json`)).toMatchObject({ media: { duration: 7.5 } });
+    expect(await (await getThumb(video!.media.sha256))?.text()).toBe('poster:1080x1920');
+    expect((await allFileEntries())[0]).toMatchObject({ path: 'reel/Turntable.mov', duration: 7.5 });
+  });
+
+  it('keeps a moved video’s length, and picks up an edited one’s', async () => {
+    const { run, getClip } = await load();
+    vault.put('a.mp4', videoBytes(640, 360, 3, 'a'));
+    await writeRecord('c1', 'a.mp4');
+    vault.move('a.mp4', 'b.mp4');
+    await run();
+    expect((await getClip('c1'))?.media).toMatchObject({ path: 'b.mp4', duration: 3 });
+
+    vault.put('b.mp4', videoBytes(640, 360, 9, 'trimmed'));
+    await run();
+    expect((await getClip('c1'))?.media).toMatchObject({ path: 'b.mp4', duration: 9 });
+  });
+
+  it('leaves out videos too large to hash, and videos that don’t decode', async () => {
+    vi.doMock('../shared/media', async (actual) => ({ ...(await actual<typeof import('../shared/media')>()), MAX_VIDEO_BYTES: 64 }));
+    const { run, listClips, allFileEntries } = await load();
+    vault.put('long.webm', videoBytes(640, 360, 600, 'x'.repeat(64), 'video/webm'));
+    vault.put('broken.mp4', 'not a video');
+    vault.put('short.webm', videoBytes(640, 360, 2, 's', 'video/webm'));
+    await run();
+    expect((await listClips()).map((c) => c.media.path)).toEqual(['short.webm']);
+    expect((await allFileEntries()).map((e) => e.path).sort()).toEqual(['broken.mp4', 'short.webm']);
+    vi.doUnmock('../shared/media');
   });
 
   it('removes trash older than 30 days', async () => {
@@ -311,7 +346,7 @@ describe('scan', () => {
     await writeRecord('c1', 'a.png');
     vault.put('a.png', imageBytes(300, 200, 'a longer version'));
     await run();
-    expect((await getClip('c1'))?.image).toMatchObject({ width: 300, height: 200, size: vault.get('a.png')!.size });
+    expect((await getClip('c1'))?.media).toMatchObject({ width: 300, height: 200, size: vault.get('a.png')!.size });
   });
 
   it('reports no progress for a scan with nothing to hash', async () => {
@@ -358,10 +393,10 @@ describe('scan', () => {
     const result = await scan(vault.handle, { decode: fakeDecode, shouldStop: () => stop, onProgress: () => (stop = true) });
     expect(result.stopped).toBe(true);
     expect((await listClips()).map((c) => c.id).sort()).toEqual(['ca', 'cb']);
-    expect((await getClip('cb'))?.image).toEqual(before.image); // as it was, until hashed
+    expect((await getClip('cb'))?.media).toEqual(before.media); // as it was, until hashed
 
     await scan(vault.handle, { decode: fakeDecode });
-    expect((await getClip('cb'))?.image).toMatchObject({ width: 20, height: 20 });
+    expect((await getClip('cb'))?.media).toMatchObject({ width: 20, height: 20 });
   });
 
   it('keeps notes with their images when two files swap names', async () => {
@@ -375,8 +410,8 @@ describe('scan', () => {
     vault.move('b.png', 'a.png');
     vault.move('tmp.png', 'b.png');
     await run();
-    expect((await getClip('ca'))?.image.path).toBe('b.png');
-    expect((await getClip('cb'))?.image.path).toBe('a.png');
+    expect((await getClip('ca'))?.media.path).toBe('b.png');
+    expect((await getClip('cb'))?.media.path).toBe('a.png');
   });
 
   it('tells pages which clips changed', async () => {

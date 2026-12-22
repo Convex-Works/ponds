@@ -25,7 +25,7 @@ vi.mock('@/shared/messages', () => ({
   emit: (_type: string, payload: { ids: string[] }) => state.events.push(...payload.ids),
 }));
 vi.mock('@/vault/read', () => ({
-  clipImageBlob: async (clip: Clip) => (state.images.has(clip.id) ? new Blob(['x']) : undefined),
+  clipMediaBlob: async (clip: Clip) => (state.images.has(clip.id) ? new Blob(['x']) : undefined),
 }));
 vi.mock('./model', () => {
   class ModelUnavailable extends Error {}
@@ -52,7 +52,7 @@ function clip(id: string, createdAt: number, over: Partial<Clip> = {}): Clip {
     createdAt,
     updatedAt: createdAt,
     note: '',
-    image: { path: `Clips/${id}.webp`, sha256: id.padEnd(64, '0'), size: 1, width: 1, height: 1 },
+    media: { path: `Clips/${id}.webp`, sha256: id.padEnd(64, '0'), size: 1, width: 1, height: 1 },
     source: { url: 'https://example.com', title: id, domain: 'example.com' },
     content: '',
     ...over,

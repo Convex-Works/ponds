@@ -104,7 +104,7 @@ export async function vaultStatus(): Promise<VaultStatus> {
 
 /**
  * Starts the engine: follows the embedding queue's progress and syncs once.
- * `options` replaces image decoding in tests.
+ * `options` replaces media decoding in tests.
  */
 export function startVault(options: ScanOptions = {}): void {
   if (started) return;

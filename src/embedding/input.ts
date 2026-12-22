@@ -4,14 +4,16 @@
 // EmbeddingGemma 2 prompts (model card, "Task Instruction Prefixes"):
 //   query:    `task: search result | query: {query}`
 //   document: `title: {title or "none"} | text: {content}`
-// Media go in the text as `<|image|>` placeholders. The "meaning" vector is a
-// search document whose content is the clip's image followed by what we know
-// about it; the "visual" vector is the image alone, without any prompt.
+// Media go in the text as `<|image|>` or `<|video|>` placeholders. The
+// "meaning" vector is a search document whose content is the clip's image or
+// video followed by what we know about it; the "visual" vector is the media
+// alone, without any prompt.
 
-import { clipTitle } from '../shared/clip';
+import { clipTitle, isVideoClip } from '../shared/clip';
 import type { Clip } from '../shared/types';
 
 export const IMAGE_PLACEHOLDER = '<|image|>';
+export const VIDEO_PLACEHOLDER = '<|video|>';
 
 /** Only the opening of the page's Markdown goes in (no chunking in alpha). */
 export const CONTENT_OPENING_CHARS = 1500;
@@ -32,8 +34,9 @@ const LIMITS = {
 } as const;
 
 /**
- * Hard cap for the whole text (~1,500 tokens). With the image's 280 tokens
- * this stays well under the ~2,700 tokens a WebGPU batch can take.
+ * Hard cap for the whole text (~1,500 tokens). With the image's 280 tokens,
+ * or a video's frames (shared/model.ts VIDEO_FRAMES), this stays under the
+ * ~2,700 tokens a WebGPU batch can take.
  */
 export const MAX_TEXT_CHARS = 6000;
 
@@ -43,9 +46,10 @@ export function queryPrompt(query: string): string {
 }
 
 /**
- * The meaning-vector document for a clip: title, then the image, then note,
- * element context, source and the opening of the page. Contains exactly one
- * image placeholder.
+ * The meaning-vector document for a clip: title, then the image or video,
+ * then note, element context, source and the opening of the page. Contains
+ * exactly one placeholder: `<|video|>` for a video, else `<|image|>`, so an
+ * image clip's prompt (and fingerprint) doesn't depend on videos existing.
  */
 export function meaningPrompt(clip: Clip): string {
   const title = clean(clipTitle(clip), LIMITS.title) || 'none';
@@ -78,7 +82,8 @@ export function meaningPrompt(clip: Clip): string {
 
   // Title appears in the prefix; don't repeat it in the body.
   const body = parts.join(title);
-  const prompt = `title: ${title} | text: ${IMAGE_PLACEHOLDER}${body ? `\n${body}` : ''}`;
+  const placeholder = isVideoClip(clip) ? VIDEO_PLACEHOLDER : IMAGE_PLACEHOLDER;
+  const prompt = `title: ${title} | text: ${placeholder}${body ? `\n${body}` : ''}`;
   return prompt.length > MAX_TEXT_CHARS ? prompt.slice(0, MAX_TEXT_CHARS) : prompt;
 }
 
@@ -115,7 +120,7 @@ function unique(list: string[]): string[] {
 
 /**
  * Collapses whitespace, defuses the model's special tokens (`<|image|>`,
- * `<bos>`, ...) so page text can never add a media placeholder, and cuts to
+ * `<|video|>`, `<bos>`, ...) so page text can never add a media placeholder, and cuts to
  * `max` chars at a word boundary when possible.
  */
 export function clean(text: string, max: number): string {

@@ -1,15 +1,19 @@
 // Selection mode: highlight on hover, click to pick an element, drag for a
-// rectangle, then a small composer for the note. Plain DOM, one host element
-// with a closed shadow root, no framework.
+// rectangle, then a small composer for the note, which saves a still or
+// starts recording the area (the offscreen document records; here only a
+// frame around the area and a bar, both outside it so they aren't in the
+// video). Plain DOM, one host element with a closed shadow root, no framework.
 //
 // Event handling follows visual-comments (MIT, Convex Works): the overlay
 // takes no pointer events, so the wheel scrolls the page as usual, and
 // capture-phase listeners on the window keep presses and clicks from
 // reaching the page while selection mode is on.
 
-import { request, type SaveResult } from '@/shared/messages';
+import { LONG_VIDEO_SECONDS, LONG_VIDEO_WARNING, MAX_RECORDING_SECONDS } from '@/shared/media';
+import { on as onEvent, request, type SaveResult } from '@/shared/messages';
 import type { Anchor, ElementContext, Rect } from '@/shared/types';
-import { elementAnchor, elementContext, regionContext } from './context';
+import { elementAnchor, elementContext, regionContext, videoFile } from './context';
+import { barSpot, clock } from './recording';
 import { BACKDROP_CSS, HOST_STYLE, PAGE_CSS, SHADOW_CSS } from './styles';
 import { elementBox, remeasure, targetAt, targetOf, widen, type Target } from './target';
 
@@ -19,7 +23,7 @@ const DRAG = 4;
 const WHEEL_STEP = 40;
 const TOAST_MS = 3200;
 
-type Mode = 'selecting' | 'dragging' | 'composing' | 'saving' | 'done';
+type Mode = 'selecting' | 'dragging' | 'composing' | 'saving' | 'recording' | 'done';
 
 type Picked =
   | { kind: 'element'; target: Target; inner: Target[] }
@@ -36,6 +40,8 @@ interface Press {
 export interface Selector {
   /** Whether selection mode is on (not just the "Saved" toast). */
   readonly active: boolean;
+  /** Stops a recording and saves it. False when nothing is being recorded. */
+  stopRecording(): boolean;
   destroy(): void;
 }
 
@@ -62,11 +68,18 @@ export function startSelector(onGone: () => void): Selector {
   const what = span('what');
   const keys = span('keys');
   meta.append(what, keys);
+  const act = div('act');
+  const second = document.createElement('button');
+  second.type = 'button';
+  const info = span('len');
+  act.append(second, text('span', '⌥↵'), info);
+  const warn = div('warn');
+  warn.textContent = LONG_VIDEO_WARNING;
   const err = div('err');
-  composer.append(note, meta, err);
+  composer.append(note, meta, act, warn, err);
   layer.append(box, hl, tag, size, composer, bar);
   root.append(layer);
-  for (const el of [hl, tag, box, size, composer, err]) el.hidden = true;
+  for (const el of [hl, tag, box, size, composer, warn, err]) el.hidden = true;
   setBar('selecting');
 
   (document.documentElement ?? document.body).append(host);
@@ -89,6 +102,9 @@ export function startSelector(onGone: () => void): Selector {
   let hoverBase: Element | undefined;
   let hoverInner: Target[] = [];
   let picked: Picked | undefined;
+  /** The file of the video the picked element holds: the second action saves it instead of recording. */
+  let file: ReturnType<typeof videoFile>;
+  let recording: { area: Rect; startedAt: number; timer: number; listeners: AbortController; stopping: boolean } | undefined;
   let composerSize = { width: 300, height: 72 };
   let wheelSum = 0;
   /** Alt was used for a step: its keyup mustn't reach the browser (on Windows it focuses the menu). */
@@ -160,6 +176,7 @@ export function startSelector(onGone: () => void): Selector {
   }
 
   note.addEventListener('keydown', onComposerKey);
+  second.addEventListener('click', () => void (file ? saveVideo() : record()));
   note.addEventListener('input', () => {
     err.hidden = true;
     fitNote();
@@ -289,7 +306,11 @@ export function startSelector(onGone: () => void): Selector {
 
   function onComposerKey(event: KeyboardEvent) {
     if (mode !== 'composing') return;
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+      event.preventDefault();
+      altUsed = true;
+      void (file ? saveVideo() : record());
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void save();
     } else if (event.key === 'Escape' && !event.isComposing) {
@@ -312,6 +333,7 @@ export function startSelector(onGone: () => void): Selector {
         ? { kind: 'element', target: next, inner: [...picked.inner, picked.target] }
         : { kind: 'element', target: next, inner: picked.inner.slice(0, -1) };
       what.textContent = next.label;
+      setAction(videoFile(next.element));
     } else if (mode === 'selecting') {
       if (!hover) return;
       const next = wider ? widen(hover, skip) : hoverInner[hoverInner.length - 1];
@@ -331,6 +353,7 @@ export function startSelector(onGone: () => void): Selector {
     keys.textContent = next.kind === 'element' ? '⌥↑↓ · ↵ save · esc' : '↵ save · esc';
     err.hidden = true;
     composer.hidden = false;
+    setAction(next.kind === 'element' ? videoFile(next.target.element) : undefined);
     fitNote();
     draw();
     note.focus({ preventScroll: true });
@@ -345,51 +368,190 @@ export function startSelector(onGone: () => void): Selector {
     schedule();
   }
 
-  async function save() {
-    if (mode !== 'composing' || !picked) return;
-    let kind: 'element' | 'region';
-    let rect: Rect;
-    let context: ElementContext;
-    let anchor: Anchor | undefined;
-    if (picked.kind === 'element') {
-      const element = picked.target.element;
-      if (!element.isConnected) return showError('That part of the page changed. Pick it again.');
-      kind = 'element';
-      rect = elementBox(element);
-      context = elementContext(element);
-      anchor = elementAnchor(element);
-    } else {
-      kind = 'region';
-      rect = toViewport(picked.rect);
-      context = regionContext(rect, skip);
-    }
+  /** The second action: "Save video" for a video with a file, else "Record". */
+  function setAction(next: typeof file) {
+    file = next;
+    const seconds = file?.video.duration ?? NaN;
+    second.textContent = file ? 'Save video' : 'Record';
+    info.textContent = !file ? `up to ${clock(MAX_RECORDING_SECONDS)}` : seconds > 0 && seconds < Infinity ? clock(Math.ceil(seconds)) : '';
+    warn.hidden = !(seconds > LONG_VIDEO_SECONDS);
+    measureComposer();
+  }
 
+  /** What is picked, as sent to the background; undefined (and said) when it has gone from the page. */
+  function describe(): { kind: 'element' | 'region'; rect: Rect; context: ElementContext; anchor?: Anchor } | undefined {
+    if (!picked) return undefined;
+    if (picked.kind === 'region') {
+      const rect = toViewport(picked.rect);
+      return { kind: 'region', rect, context: regionContext(rect, skip) };
+    }
+    const element = picked.target.element;
+    if (!element.isConnected) return void showError('That part of the page changed. Pick it again.');
+    return { kind: 'element', rect: elementBox(element), context: elementContext(element), anchor: elementAnchor(element) };
+  }
+
+  /** Sends with the selector hidden, so it isn't in the screenshot or the recording, and shows it again after. */
+  async function whileHidden(send: () => Promise<SaveResult>): Promise<SaveResult> {
     mode = 'saving';
     host.style.setProperty('visibility', 'hidden', 'important');
     await nextFrame();
     await nextFrame();
-    let result: SaveResult | undefined;
-    try {
-      result = await request('capture/save', {
-        to: 'background',
-        kind,
-        note: note.value,
-        rect,
-        viewport: { width: innerWidth, height: innerHeight },
-        context,
-        ...(anchor ? { anchor } : {}),
-      });
-    } catch (error) {
-      result = {
-        ok: false,
-        error: /context invalidated/i.test(String(error)) ? 'Ponds was updated. Reload the page to clip.' : "Couldn't reach Ponds. Try again.",
-      };
+    const result = await ask(send);
+    if (!gone) {
+      host.style.cssText = HOST_STYLE;
+      mode = 'composing';
     }
+    return result;
+  }
+
+  async function save() {
+    if (mode !== 'composing') return;
+    const target = describe();
+    if (!target) return;
+    const result = await whileHidden(() =>
+      request('capture/save', { to: 'background', ...target, note: note.value, viewport: { width: innerWidth, height: innerHeight } }),
+    );
     if (gone) return;
-    host.style.cssText = HOST_STYLE;
-    if (result?.ok) return saved(result.id);
-    mode = 'composing';
-    showError(result?.error ?? "Couldn't save. Try again.");
+    if (result.ok) return saved(result.id);
+    showError(result.error);
+  }
+
+  /** Downloads the video's file, with the composer showing until it is saved. */
+  async function saveVideo() {
+    if (mode !== 'composing' || !file) return;
+    const target = describe();
+    if (!target) return;
+    const { src } = file;
+    const started = await whileHidden(() =>
+      request('capture/video', {
+        to: 'background',
+        src,
+        note: note.value,
+        context: target.context,
+        ...(target.anchor ? { anchor: target.anchor } : {}),
+      }),
+    );
+    if (gone) return;
+    let result = started;
+    if (started.ok) {
+      mode = 'saving';
+      const label = what.textContent;
+      what.textContent = 'Saving video…';
+      note.readOnly = true;
+      result = await ask(() => request('clip/saving', { to: 'background', id: started.id }));
+      if (gone) return;
+      mode = 'composing';
+      what.textContent = label;
+      note.readOnly = false;
+    }
+    if (result.ok) return saved(result.id);
+    setAction(undefined);
+    showError(`${result.error} Press ⌥↵ to record it instead.`);
+  }
+
+  async function record() {
+    if (mode !== 'composing') return;
+    const target = describe();
+    if (!target) return;
+    const area = clip(target.rect);
+    if (area.width < 4 || area.height < 4) return showError('The selection is off screen. Scroll it back into view.');
+    const result = await whileHidden(() =>
+      request('capture/record', {
+        to: 'background',
+        note: note.value,
+        rect: area,
+        viewport: { width: innerWidth, height: innerHeight },
+        dpr: devicePixelRatio,
+        context: target.context,
+        ...(target.anchor ? { anchor: target.anchor } : {}),
+      }),
+    );
+    if (gone) {
+      if (result.ok) void request('capture/record/stop', { to: 'background', save: false }).catch(() => {});
+      return;
+    }
+    if (!result.ok) return showError(result.error);
+
+    // The page is the user's again while recording, Enter and Esc included (they
+    // may be what is being recorded): only ⌥↵, ⌥Esc and the bar are ours.
+    mode = 'recording';
+    controller.abort();
+    pageSheet?.();
+    pageSheet = undefined;
+    const listeners = new AbortController();
+    const options = { capture: true, signal: listeners.signal };
+    window.addEventListener('keydown', (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      altUsed = true;
+      stop(event);
+      void finishRecording(event.key === 'Enter');
+    }, options);
+    window.addEventListener('keyup', (event) => {
+      if (event.key === 'Alt' && altUsed) {
+        altUsed = false;
+        stop(event);
+      }
+    }, options);
+    window.addEventListener('resize', () => draw(), { signal: listeners.signal });
+    window.addEventListener('pagehide', () => destroy(), { signal: listeners.signal });
+
+    const time = text('b', clock(0));
+    const stopButton = document.createElement('button');
+    stopButton.type = 'button';
+    stopButton.textContent = 'Stop';
+    stopButton.addEventListener('click', () => void finishRecording(true));
+    const discardButton = document.createElement('button');
+    discardButton.type = 'button';
+    discardButton.textContent = 'Discard';
+    discardButton.addEventListener('click', () => void finishRecording(false));
+    // Chrome ended the share (its "Stop sharing", or the tab is going): the recording kept what it had.
+    const offEnded = onEvent('event/recording-ended', ({ result }) => {
+      if (!recording || recording.stopping) return;
+      recording.stopping = true;
+      clearInterval(recording.timer);
+      recording.listeners.abort();
+      showRecorded(result);
+    });
+    listeners.signal.addEventListener('abort', offEnded);
+    const long = text('span', `Over ${LONG_VIDEO_SECONDS} s — keep clips short`);
+    long.hidden = true;
+    bar.replaceChildren(time, stopButton, discardButton, text('span', '⌥↵ save · ⌥esc discard'), long);
+    bar.classList.add('rec');
+    const startedAt = performance.now();
+    const tick = () => {
+      const seconds = (performance.now() - startedAt) / 1000;
+      if (seconds >= MAX_RECORDING_SECONDS) return void finishRecording(true);
+      time.textContent = clock(seconds);
+      long.hidden = seconds <= LONG_VIDEO_SECONDS;
+      draw();
+    };
+    recording = { area, startedAt, timer: window.setInterval(tick, 250), listeners, stopping: false };
+    tick();
+  }
+
+  /** ⌥↵, Stop, the shortcut again or the time limit save; ⌥Esc and Discard discard. */
+  async function finishRecording(save: boolean) {
+    if (!recording || recording.stopping) return;
+    recording.stopping = true;
+    clearInterval(recording.timer);
+    recording.listeners.abort();
+    if (!save) {
+      void request('capture/record/stop', { to: 'background', save: false }).catch(() => {});
+      return destroy(true);
+    }
+    box.hidden = true;
+    bar.replaceChildren(text('b', 'Saving…'));
+    draw();
+    showRecorded(await ask(() => request('capture/record/stop', { to: 'background', save: true })));
+  }
+
+  function showRecorded(result: SaveResult) {
+    if (gone) return;
+    if (result.ok) return saved(result.id);
+    bar.replaceChildren(text('b', result.error));
+    bar.classList.add('fail');
+    toast(TOAST_MS * 2);
   }
 
   function showError(message: string) {
@@ -402,14 +564,23 @@ export function startSelector(onGone: () => void): Selector {
 
   /** Leaves selection mode, showing "Saved to Ponds" for a moment. */
   function saved(clipId: string) {
+    setBar('done', clipId);
+    toast(TOAST_MS);
+  }
+
+  /** Leaves selection mode with only the bar showing what it says, for `ms`. */
+  function toast(ms: number) {
     mode = 'done';
+    recording = undefined;
     controller.abort();
     pageSheet?.();
     pageSheet = undefined;
     for (const el of [hl, tag, box, size, composer]) el.hidden = true;
-    setBar('done', clipId);
+    bar.classList.remove('rec');
+    bar.style.transform = '';
     bar.classList.add('toast');
-    toastTimer = window.setTimeout(() => destroy(), TOAST_MS);
+    bar.hidden = false;
+    toastTimer = window.setTimeout(() => destroy(), ms);
     bar.addEventListener('pointerenter', () => clearTimeout(toastTimer));
     bar.addEventListener('pointerleave', () => {
       clearTimeout(toastTimer);
@@ -448,6 +619,16 @@ export function startSelector(onGone: () => void): Selector {
     if (gone) return;
     if (!host.isConnected) (document.documentElement ?? document.body).append(host);
     hl.hidden = tag.hidden = box.hidden = size.hidden = true;
+    if (mode === 'recording' && recording) {
+      // Just outside the area, so the frame isn't in the video.
+      if (!recording.stopping) outline(box, recording.area, 0, 2);
+      composer.hidden = true;
+      bar.hidden = false;
+      const spot = barSpot(recording.area, { width: bar.offsetWidth, height: bar.offsetHeight }, { width: innerWidth, height: innerHeight });
+      if (spot) place(bar, spot.x, spot.y);
+      bar.hidden = !spot;
+      return;
+    }
     if (mode === 'selecting') {
       aim();
       if (hover) {
@@ -550,6 +731,12 @@ export function startSelector(onGone: () => void): Selector {
   function destroy(escaped = false) {
     if (gone) return;
     gone = true;
+    if (recording) {
+      clearInterval(recording.timer);
+      recording.listeners.abort();
+      // The page is going away mid-recording: keep what was recorded.
+      if (!recording.stopping) void request('capture/record/stop', { to: 'background', save: true }).catch(() => {});
+    }
     controller.abort();
     cancelAnimationFrame(frame);
     clearTimeout(toastTimer);
@@ -569,6 +756,11 @@ export function startSelector(onGone: () => void): Selector {
   return {
     get active() {
       return !gone && mode !== 'done';
+    },
+    stopRecording() {
+      if (!recording) return false;
+      void finishRecording(true);
+      return true;
     },
     destroy: () => destroy(),
   };
@@ -621,6 +813,18 @@ function clip(rect: Rect): Rect {
 }
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+/** A request's answer, or why there is none. */
+async function ask(send: () => Promise<SaveResult>): Promise<SaveResult> {
+  try {
+    return (await send()) ?? { ok: false, error: "Couldn't save. Try again." };
+  } catch (error) {
+    return {
+      ok: false,
+      error: /context invalidated/i.test(String(error)) ? 'Ponds was updated. Reload the page to clip.' : "Couldn't reach Ponds. Try again.",
+    };
+  }
+}
 
 /** Constructed sheets aren't subject to the page's CSP `style-src`; a <style> is the fallback. */
 export function adopt(root: ShadowRoot, css: string) {

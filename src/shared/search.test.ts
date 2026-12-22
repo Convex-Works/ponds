@@ -11,7 +11,7 @@ function item(id: string, over: Partial<Clip> = {}, source: Partial<NonNullable<
     createdAt: 0,
     updatedAt: 0,
     note: '',
-    image: { path: `Clips/${id}.webp`, sha256: '00', size: 1, width: 1, height: 1 },
+    media: { path: `Clips/${id}.webp`, sha256: '00', size: 1, width: 1, height: 1 },
     source: { url: `https://example.com/${id}`, title: '', domain: 'example.com', ...source },
     content: '',
     ...over,
@@ -20,7 +20,7 @@ function item(id: string, over: Partial<Clip> = {}, source: Partial<NonNullable<
 
 /** A `file` clip: no source, titled by its file name. */
 function file(id: string, path: string, over: Partial<Clip> = {}): Clip {
-  return item(id, { kind: 'file', source: undefined, image: { path, sha256: '00', size: 1, width: 1, height: 1 }, ...over });
+  return item(id, { kind: 'file', source: undefined, media: { path, sha256: '00', size: 1, width: 1, height: 1 }, ...over });
 }
 
 /** Unit vector pointing mostly along `axis`, with a share `mix` of axis+1. */
@@ -157,8 +157,8 @@ describe('search: keywords', () => {
   it('re-indexes a file clip when it is renamed or moved', () => {
     const a = file('f', 'old/Poster.jpg');
     expect(ids(search('flyer', [a], []))).toEqual([]);
-    expect(ids(search('flyer', [{ ...a, image: { ...a.image, path: 'old/Flyer.jpg' } }], []))).toEqual(['f']);
-    expect(ids(search('new', [{ ...a, image: { ...a.image, path: 'new/Flyer.jpg' } }], []))).toEqual(['f']);
+    expect(ids(search('flyer', [{ ...a, media: { ...a.media, path: 'old/Flyer.jpg' } }], []))).toEqual(['f']);
+    expect(ids(search('new', [{ ...a, media: { ...a.media, path: 'new/Flyer.jpg' } }], []))).toEqual(['f']);
   });
 
   it('re-indexes an item when it changes', () => {

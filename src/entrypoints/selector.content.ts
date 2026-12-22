@@ -1,5 +1,6 @@
 // Injected on demand (activeTab) when the user presses the shortcut or picks
-// "Select on page". Running it again while selection mode is on turns it off.
+// "Select on page". Running it again while selection mode is on turns it off,
+// and while recording stops and saves the recording.
 // The return value of `main()` reaches the background through
 // `scripting.executeScript`.
 
@@ -18,6 +19,7 @@ export default defineContentScript({
   noScriptStartedPostMessage: true,
   main(): 'started' | 'stopped' | 'unsupported' {
     const previous = window.__pondsSelector;
+    if (previous?.stopRecording()) return 'stopped';
     if (previous) {
       const wasActive = previous.active;
       previous.destroy();

@@ -1,11 +1,11 @@
 # The Ponds vault
 
 Ponds keeps your library in a folder you choose: the **vault**. The folder is
-the library. Images are ordinary files you can open, rename, move and add in
-Finder or Explorer; everything Ponds knows about a clip sits next to them in
-an open, documented format. The browser keeps only caches that Ponds can
-rebuild from the folder, and new clips on their way to it. "Vault" is the
-format's word; people using Ponds see it as their library folder.
+the library. Images and videos are ordinary files you can open, rename, move
+and add in Finder or Explorer; everything Ponds knows about a clip sits next
+to them in an open, documented format. The browser keeps only caches that
+Ponds can rebuild from the folder, and new clips on their way to it. "Vault"
+is the format's word; people using Ponds see it as their library folder.
 
 This is the same posture as an Obsidian vault:
 
@@ -15,8 +15,8 @@ This is the same posture as an Obsidian vault:
 - **The folder is the source of truth.** Uninstalling Ponds never touches it.
   Reinstalling means choosing the same folder; the cache is rebuilt and the
   search index re-computed, with a quiet progress line in the library.
-- **Changes made outside Ponds are first-class.** Images dropped into the
-  folder become clips. Renames, moves and edits are picked up.
+- **Changes made outside Ponds are first-class.** Images and videos dropped
+  into the folder become clips. Renames, moves and edits are picked up.
 - **Deleting from Ponds moves files to `.ponds/trash/`**, kept for 30 days.
 - **No built-in versioning.** Use your sync service or Time Machine.
 
@@ -25,7 +25,7 @@ This is the same posture as an Obsidian vault:
 ```
 <vault>/
   Clips/2026-11-03 Pricing – Linear.webp   ← captures and drops land here
-  moodboard/anything.jpg                   ← any image anywhere is a clip
+  moodboard/anything.jpg                   ← any image or video anywhere is a clip
   .ponds/
     vault.json                             ← marks the folder as a vault
     clips/<id>/
@@ -33,15 +33,17 @@ This is the same posture as an Obsidian vault:
       viewport.webp                        ← full screenshot behind a crop
       page.md                              ← page text at capture time
     trash/<deletedAtMs>-<id>/
-      <image file name>
+      <media file name>
       clip/…                               ← the clip folder as it was
 ```
 
-- Images are found recursively. Names starting with `.` (files and folders)
+- Media files are found recursively. Names starting with `.` (files and folders)
   are skipped, so `.ponds/`, `.git/`, `.obsidian/` and `.DS_Store` never become
   clips. iCloud placeholders (`.Name.jpg.icloud`) count as the file `Name.jpg`
   being present but not downloaded.
-- Supported images: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO (by extension).
+- Supported images: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Supported videos:
+  MP4 (`.mp4`, `.m4v`), WebM (`.webm`), QuickTime (`.mov`). Both by extension.
+  Videos over 100 MB are skipped by scans and are not clips.
 - `<id>` is a UUIDv7.
 
 ## `vault.json`
@@ -60,10 +62,10 @@ This is the same posture as an Obsidian vault:
   "kind": "element",
   "created": "2026-11-03T10:00:00.000Z",
   "updated": "2026-11-03T10:05:00.000Z",
-  "image": { "path": "Clips/2026-11-03 Pricing – Linear.webp", "sha256": "9f2c…", "size": 183204, "width": 1240, "height": 820 },
+  "media": { "path": "Clips/2026-11-03 Pricing – Linear.webp", "sha256": "9f2c…", "size": 183204, "width": 1240, "height": 820 },
   "note": "Nice pricing toggle",
   "source": { "url": "https://linear.app/pricing", "title": "Pricing – Linear", "domain": "linear.app" },
-  "imageUrl": "https://…/hero.jpg",
+  "mediaUrl": "https://…/hero.jpg",
   "context": { "kind": "button", "label": "…", "text": "…", "alt": "…", "headings": ["…"] },
   "anchor": { "selector": "…", "text": "…", "box": {}, "scroll": {}, "viewport": {}, "dpr": 2 },
   "capture": {
@@ -78,19 +80,20 @@ This is the same posture as an Obsidian vault:
 |---|---|---|
 | `format`, `version` | yes | `"ponds.clip"`, `1`. |
 | `id` | yes | UUIDv7; also the clip folder's name. |
-| `kind` | yes | `element` (picked on a page), `region` (dragged box), `page` (whole visible page, or a card drawn for an X post with no pictures), `image` (saved with "Save Image to Ponds", or a picture from an X post), `file` (any other image in the vault). |
+| `kind` | yes | `element` (picked on a page), `region` (dragged box), `page` (whole visible page, or a card drawn for an X post with no pictures), `image` (saved with "Save Image to Ponds", or a picture from an X post), `video` (a video saved from a page or an X post, its original file as fetched), `recording` (an area of a tab recorded as video by Ponds), `file` (any other image or video in the vault). |
 | `created`, `updated` | yes | ISO 8601 UTC. `updated` changes with any edit to the record. |
-| `image.path` | yes | Vault-relative, `/`-separated path of the image file. |
-| `image.sha256` | yes | Lowercase hex SHA-256 of the image file's bytes. |
-| `image.size`, `image.width`, `image.height` | yes | Bytes and pixel size of the image file. |
+| `media.path` | yes | Vault-relative, `/`-separated path of the media file. Its extension says whether it is a video. |
+| `media.sha256` | yes | Lowercase hex SHA-256 of the media file's bytes. |
+| `media.size`, `media.width`, `media.height` | yes | Bytes and pixel size of the media file (for a video, its display size). |
+| `media.duration` | videos | Length of the video in seconds. Required when the media file is a video, absent for images. |
 | `note` | yes | The user's note, may be empty. |
 | `source` | no | Page the clip came from: `url`, `title`, `domain`, optional `favicon`, `description`, `author`, `published`, `site`. Absent for `file`. |
-| `imageUrl` | no | `image` only: the original image's URL. |
+| `mediaUrl` | no | `image` and `video` only: the original file's URL. |
 | `context` | no | What was picked or saved (label, visible text, alt text, nearest headings). |
 | `anchor` | no | `element`: enough to find the element on the page again. |
 | `capture` | no | `element`/`region`: the image file is `crop`, cut from `viewport.webp` (`viewport` size, image pixels; `dpr` = image pixels per CSS pixel). `selection` is the picked area without padding, or `null`. |
 
-The title of a clip is `source.title`, or, for `file` clips, the image's file
+The title of a clip is `source.title`, or, for `file` clips, the media file's
 name without its extension (so renaming the file renames the clip).
 
 Rules for anyone reading or writing these files, Ponds included:
@@ -98,7 +101,7 @@ Rules for anyone reading or writing these files, Ponds included:
 - **Keep fields you don't know.** Ponds rewrites a record by reading it,
   changing what it owns and writing everything else back untouched.
 - **A record Ponds can't parse is left alone**, never overwritten. While any
-  record is unreadable, Ponds doesn't create records for unmatched images, so
+  record is unreadable, Ponds doesn't create records for unmatched files, so
   fixing the file by hand restores the clip instead of duplicating it. A
   record whose `id` isn't its folder's name counts as unreadable (a copied
   folder is not a second clip), and so does a `clip.json` iCloud hasn't
@@ -118,7 +121,7 @@ to merge two edits of one file.
 
 ## How a record finds its image
 
-The record points at the image (`image.path` + `image.sha256`); the image
+The record points at the file (`media.path` + `media.sha256`); the file
 never points back and is never modified. Each scan pairs records and files:
 
 1. Same path and same hash: unchanged.
@@ -131,14 +134,14 @@ never points back and is never modified. Each scan pairs records and files:
 5. A record whose file is gone: the clip is **hidden**. The record is kept, so
    the clip comes back if the file reappears (e.g. a sync service restores it).
 
-Deleting a clip in Ponds moves both its image and its folder to the trash.
+Deleting a clip in Ponds moves both its media file and its folder to the trash.
 
 A scan shows what it already knows and hashes the rest in the background
 (`src/vault/scan.ts`). Two things follow for anyone changing files:
 
 - A file's hash is trusted without reading it when its size and modified time
   haven't changed, or, the first time Ponds sees the file, when the record at
-  its path gives the same byte size. An image edited to exactly the same size
+  its path gives the same byte size. A file edited to exactly the same size
   while Ponds wasn't watching is missed until it changes again.
 - An edit or a hidden clip waits until every file is hashed, since a file not
   read yet may hold the record's bytes. Until then the record shows as it was.

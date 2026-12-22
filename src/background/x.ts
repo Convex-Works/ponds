@@ -4,18 +4,22 @@
 // (`X_ACCESS`), and only then do two scripts run there: x-bridge sees X's own
 // traffic in the page, and x-watch passes what matters here. Nothing is ever
 // requested from X; the sync opens the bookmarks page and scrolls it, so the
-// site itself asks for each page.
+// site itself asks for each page. Pictures come from pbs.twimg.com and, with
+// videos on, MP4 files from video.twimg.com, which answers the extension's
+// origin with no site access.
 
 import { browser } from 'wxt/browser';
 import { getVaultConfig, listClips } from '@/shared/db';
 import { emit, emitToTab, handle, type XClipped, type XSync } from '@/shared/messages';
 import { uuidv7 } from '@/shared/ids';
 import { getSettings, watchSettings } from '@/shared/settings';
+import { probeVideo } from '@/shared/video';
 import { renderCard } from '@/x/card';
-import { clipKey, missingClips, postSource, X_ACCESS } from '@/x/post';
-import type { XPost } from '@/x/timeline';
+import { clipKey, missingClips, postSource, videoFile, X_ACCESS } from '@/x/post';
+import type { XMedia, XPost } from '@/x/timeline';
 import { queue, vaultOrOnboarding } from './capture';
 import { fetchImage } from './capture/fetch-image';
+import { fetchVideo } from './capture/fetch-video';
 
 /** X sends this on to wherever bookmarks live now (`/i/history`). */
 const BOOKMARKS = 'https://x.com/i/bookmarks';
@@ -81,33 +85,49 @@ async function fetchMedia(url: string) {
   return (await fetchImage(`${url}?name=orig`)) ?? (await fetchImage(url));
 }
 
+/** A post's video saved whole, with its still as the poster; undefined to save the still instead. */
+async function fetchPostVideo(media: XMedia) {
+  const url = media.video && videoFile(media.video);
+  if (!url) return;
+  try {
+    const [fetched, still] = await Promise.all([fetchVideo(url), fetchImage(media.url)]);
+    if ('error' in fetched) throw new Error(fetched.error);
+    return { url, blob: fetched.blob, ...(await probeVideo(fetched.blob)), ...(still ? { poster: still.blob } : {}) };
+  } catch (error) {
+    console.warn('[ponds] could not fetch a video, saving its still', url, error);
+  }
+}
+
 /** Saves what's missing from `posts`, and says how many clips were saved and how many couldn't be. */
 async function clipPosts(posts: XPost[]): Promise<XClipped> {
-  const known = new Set((await listClips()).map(clipKey));
+  const [{ clipXVideos }, clips] = await Promise.all([getSettings(), listClips()]);
+  const known = new Set(clips.map(clipKey));
   const result: XClipped = { saved: 0, failed: 0 };
   for (const post of posts) {
     const source = postSource(post);
     for (const media of missingClips(post, known)) {
       try {
-        const image = media ? await fetchMedia(media.url) : await renderCard(post);
-        if (!image) throw new Error(`Couldn't fetch ${media?.url}`);
+        const video = clipXVideos && media ? await fetchPostVideo(media) : undefined;
+        const file = video ?? (media ? await fetchMedia(media.url) : await renderCard(post));
+        if (!file) throw new Error(`Couldn't fetch ${media?.url}`);
         const now = Date.now();
         const clip = await queue(
           {
             id: uuidv7(now),
-            kind: media ? 'image' : 'page',
+            kind: video ? 'video' : media ? 'image' : 'page',
             createdAt: now,
             note: '',
             tabTitle: source.title,
             source,
             content: post.text,
-            ...(media ? { imageUrl: media.url } : {}),
+            ...(media ? { mediaUrl: video?.url ?? media.url } : {}),
             context: { kind: 'post', label: `post by @${post.handle}`, text: '', headings: [], ...(media?.alt ? { alt: media.alt } : {}) },
           },
-          image,
+          file,
         );
         result.saved++;
         result.clipId ??= clip.id;
+        if (video) result.longestVideo = Math.max(result.longestVideo ?? 0, video.duration);
       } catch (error) {
         console.warn('[ponds] could not clip a post', source.url, error);
         result.failed++;

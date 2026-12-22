@@ -159,7 +159,7 @@ function indexOf(clip: Clip): ClipIndex {
     c &&
     c.updatedAt === clip.updatedAt &&
     c.note === clip.note &&
-    c.path === clip.image.path &&
+    c.path === clip.media.path &&
     c.title === clip.source?.title &&
     c.contentLength === clip.content.length
   ) {
@@ -170,7 +170,7 @@ function indexOf(clip: Clip): ClipIndex {
   indexes.set(clip.id, {
     updatedAt: clip.updatedAt,
     note: clip.note,
-    path: clip.image.path,
+    path: clip.media.path,
     title: clip.source?.title,
     contentLength: clip.content.length,
     index,
@@ -192,7 +192,7 @@ function buildIndex(clip: Clip): ClipIndex {
   }
   // A file's folders are how its owner sorted it ("moodboard/brutalist"); the
   // full name also covers names too generic to make a title (IMG_2034).
-  const filePath = clip.kind === 'file' ? clip.image.path : '';
+  const filePath = clip.kind === 'file' ? clip.media.path : '';
   const raw: Record<Field, string> = {
     note: clip.note,
     title: clipTitle(clip),

@@ -26,7 +26,7 @@
 <section class="mx-auto max-w-[34rem] px-4 pt-[18vh] pb-24 sm:px-8" aria-labelledby="choose-heading">
   <h1 id="choose-heading" class="text-lg text-ink">Choose a folder for your library</h1>
   <div class="mt-4 space-y-3 text-sm leading-relaxed text-muted">
-    <p>Ponds keeps your clips as ordinary images in a folder you choose. Open, rename or add images any time.</p>
+    <p>Ponds keeps your clips as ordinary images and videos in a folder you choose. Open, rename or add them any time.</p>
     <p>A new Ponds folder in Documents works well, or one in iCloud Drive or Dropbox to sync it. Use it from one browser at a time.</p>
     {#if queued}
       <p>{formatCount(queued, 'clip', 'clips')} you’ve saved so far will go there.</p>

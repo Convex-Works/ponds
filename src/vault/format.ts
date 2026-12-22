@@ -1,13 +1,14 @@
 // The vault's on-disk format (docs/vault.md): where things live, and
 // `clip.json` / `vault.json` reading and writing. Pure, no file system access.
 
+import { isVideoPath } from '../shared/media';
 import type { Clip, ClipKind, Rect } from '../shared/types';
 
 export const PONDS_DIR = '.ponds';
 export const CLIPS_DIR = '.ponds/clips';
 export const TRASH_DIR = '.ponds/trash';
 export const VAULT_FILE = '.ponds/vault.json';
-/** Where Ponds puts the images it adds (captures, saved images, library drops). */
+/** Where Ponds puts the files it adds (captures, saved images, library drops). */
 export const NEW_CLIPS_DIR = 'Clips';
 export const CLIP_FILE = 'clip.json';
 export const VIEWPORT_FILE = 'viewport.webp';
@@ -33,7 +34,7 @@ export interface ParsedClip {
   raw: Record<string, unknown>;
 }
 
-const KINDS: readonly ClipKind[] = ['element', 'region', 'page', 'image', 'file'];
+const KINDS: readonly ClipKind[] = ['element', 'region', 'page', 'image', 'video', 'recording', 'file'];
 const HASH = /^[a-f0-9]{64}$/;
 
 type Json = Record<string, any>;
@@ -76,9 +77,11 @@ export function parseClip(text: string): ParsedClip {
   const updatedAt = time(raw.updated);
   if (!Number.isFinite(createdAt)) fail('created');
   if (!Number.isFinite(updatedAt)) fail('updated');
-  const image = raw.image;
-  if (!object(image) || !validPath(image.path) || !string(image.sha256) || !HASH.test(image.sha256) ||
-    !number(image.size) || !number(image.width) || !number(image.height)) fail('image');
+  const media = raw.media;
+  if (!object(media) || !validPath(media.path) || !string(media.sha256) || !HASH.test(media.sha256) ||
+    !number(media.size) || !number(media.width) || !number(media.height)) fail('media');
+  const video = isVideoPath(media.path);
+  if (video && !number(media.duration)) fail('media.duration');
   if (!string(raw.note)) fail('note');
 
   const clip: Omit<Clip, 'content'> = {
@@ -87,8 +90,9 @@ export function parseClip(text: string): ParsedClip {
     createdAt,
     updatedAt,
     note: raw.note,
-    image: { path: image.path, sha256: image.sha256, size: image.size, width: image.width, height: image.height },
+    media: { path: media.path, sha256: media.sha256, size: media.size, width: media.width, height: media.height },
   };
+  if (video) clip.media.duration = media.duration;
 
   if (raw.source !== undefined) {
     const s = raw.source;
@@ -99,9 +103,9 @@ export function parseClip(text: string): ParsedClip {
       if (s[key] !== undefined) clip.source[key] = s[key];
     }
   }
-  if (raw.imageUrl !== undefined) {
-    if (!string(raw.imageUrl)) fail('imageUrl');
-    clip.imageUrl = raw.imageUrl;
+  if (raw.mediaUrl !== undefined) {
+    if (!string(raw.mediaUrl)) fail('mediaUrl');
+    clip.mediaUrl = raw.mediaUrl;
   }
   if (raw.context !== undefined) {
     const c = raw.context;
@@ -141,7 +145,7 @@ function pickRect(r: Rect): Rect {
 }
 
 /** Keys `serializeClip` owns. Everything else in `raw` is written back untouched. */
-const OWNED = ['format', 'version', 'id', 'kind', 'created', 'updated', 'image', 'note', 'source', 'imageUrl', 'context', 'anchor', 'capture'] as const;
+const OWNED = ['format', 'version', 'id', 'kind', 'created', 'updated', 'media', 'note', 'source', 'mediaUrl', 'context', 'anchor', 'capture'] as const;
 
 /**
  * Writes a clip as `clip.json` text. Pass the `raw` object it was read from
@@ -156,10 +160,10 @@ export function serializeClip(clip: Omit<Clip, 'content'> | Clip, raw: Record<st
     kind: clip.kind,
     created: new Date(clip.createdAt).toISOString(),
     updated: new Date(clip.updatedAt).toISOString(),
-    image: { ...clip.image },
+    media: { ...clip.media },
     note: clip.note,
     source: clip.source,
-    imageUrl: clip.imageUrl,
+    mediaUrl: clip.mediaUrl,
     context: clip.context,
     anchor: clip.anchor,
     capture: clip.capture,
@@ -207,6 +211,9 @@ export const EXTENSIONS: Record<string, string> = {
   'image/bmp': 'bmp',
   'image/x-icon': 'ico',
   'image/vnd.microsoft.icon': 'ico',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
 };
 
 const MAX_NAME = 80;
@@ -245,7 +252,7 @@ export function newClipPath(title: string, createdAt: number, extension: string)
 
 /** `Clips/photo.jpg` for a dropped file, keeping its name where it is safe. */
 export function droppedFilePath(fileName: string, extension: string): string {
-  const base = safeFileName(fileName.replace(/\.[a-z0-9]{1,5}$/i, '')) || 'Image';
+  const base = safeFileName(fileName.replace(/\.[a-z0-9]{1,5}$/i, '')) || 'Clip';
   return `${NEW_CLIPS_DIR}/${base}.${extension}`;
 }
 

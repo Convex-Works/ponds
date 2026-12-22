@@ -4,12 +4,12 @@ import { baseName, clipTitle } from '../shared/clip';
 import type { Clip } from '../shared/types';
 
 /** What we call a clip in words: its note, else its title, else what was picked, else its file name. */
-export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'image' | 'context'>): string {
+export function clipLabel(clip: Pick<Clip, 'kind' | 'note' | 'source' | 'media' | 'context'>): string {
   return (
     clip.note.trim() ||
     clipTitle(clip) ||
     clip.context?.label.trim() ||
-    baseName(clip.image.path) ||
+    baseName(clip.media.path) ||
     clip.source?.domain ||
     'Untitled clip'
   );
@@ -22,12 +22,20 @@ export function folderOf(path: string): string {
 }
 
 /** The quiet second line under a block: the site, or for image files the folder they're in. */
-export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'image'>): string {
-  if (clip.kind === 'file') return baseName(folderOf(clip.image.path)) || 'Library folder';
+export function sourceLabel(clip: Pick<Clip, 'kind' | 'source' | 'media'>): string {
+  if (clip.kind === 'file') return baseName(folderOf(clip.media.path)) || 'Library folder';
   return clip.source?.domain ?? '';
 }
 
-/** "4032 × 3024 · 3.1 MB · JPEG" for an image file. */
+/** "0:12", "4:05", "1:02:03": a video's length. */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(1, Math.round(seconds));
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** "4032 × 3024 · 3.1 MB · JPEG" for a media file. */
 export function fileSummary(width: number, height: number, bytes: number, format: string): string {
   const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${width} × ${height} · ${size} · ${format}`;

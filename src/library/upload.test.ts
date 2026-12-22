@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { countImages, fileClip } from './upload';
-import { fitWithin, imageTypeOf, needsDisplayCopy } from '../shared/image';
+import { countMedia, fileClip } from './upload';
+import { fitWithin, imageTypeOf, isVideoPath, mediaTypeOf, needsDisplayCopy, videoTypeOf } from '../shared/media';
 import { fileSummary } from './format';
 
 describe('imageTypeOf', () => {
@@ -16,16 +16,33 @@ describe('imageTypeOf', () => {
   });
 });
 
-describe('countImages', () => {
-  it('counts image files only', () => {
+describe('videoTypeOf', () => {
+  it('takes MP4, WebM and QuickTime, by type or else extension', () => {
+    expect(videoTypeOf({ type: 'video/webm', name: 'x' })).toBe('video/webm');
+    expect(videoTypeOf({ type: 'video/x-m4v', name: 'a.m4v' })).toBe('video/mp4');
+    expect(videoTypeOf({ type: '', name: 'Clip.MOV' })).toBe('video/quicktime');
+    expect(videoTypeOf({ type: 'video/x-matroska', name: 'a.mkv' })).toBeUndefined();
+    expect(videoTypeOf({ type: '', name: 'a.avi' })).toBeUndefined();
+  });
+  it('is one of the media types, which an image never is', () => {
+    expect(mediaTypeOf({ type: '', name: 'a.mp4' })).toBe('video/mp4');
+    expect(mediaTypeOf({ type: '', name: 'a.png' })).toBe('image/png');
+    expect(isVideoPath('reel/a.webm')).toBe(true);
+    expect(isVideoPath('reel/a.webp')).toBe(false);
+  });
+});
+
+describe('countMedia', () => {
+  it('counts image and video files only', () => {
     const items = [
       { kind: 'file', type: 'image/png' },
       { kind: 'file', type: 'image/heic' },
       { kind: 'file', type: 'application/pdf' },
       { kind: 'string', type: 'text/uri-list' },
       { kind: 'file', type: 'image/jpeg' },
+      { kind: 'file', type: 'video/mp4' },
     ];
-    expect(countImages(items)).toBe(2);
+    expect(countMedia(items)).toBe(3);
   });
 });
 
@@ -54,12 +71,16 @@ describe('fileClip', () => {
       updatedAt: 1000,
       note: '',
       content: '',
-      image: { path: 'Clips/Barbican conservatory.jpg', sha256: hash.sha256, size: 3_250_000, width: 4032, height: 3024 },
+      media: { path: 'Clips/Barbican conservatory.jpg', sha256: hash.sha256, size: 3_250_000, width: 4032, height: 3024 },
     });
     expect(clip.source).toBeUndefined();
   });
+  it('keeps a video’s length', () => {
+    const clip = fileClip({ name: 'Turntable.mov', size: 9 }, 'video/quicktime', { ...hash, duration: 7 }, 1000);
+    expect(clip.media).toMatchObject({ path: 'Clips/Turntable.mov', duration: 7 });
+  });
   it('makes unsafe names safe', () => {
-    expect(fileClip({ name: 'a/b:c?.png', size: 1 }, 'image/png', hash, 1).image.path).toBe('Clips/a b c.png');
+    expect(fileClip({ name: 'a/b:c?.png', size: 1 }, 'image/png', hash, 1).media.path).toBe('Clips/a b c.png');
   });
   it('gives each clip its own time-ordered id', () => {
     const a = fileClip({ name: 'a.png', size: 1 }, 'image/png', hash, 1000);

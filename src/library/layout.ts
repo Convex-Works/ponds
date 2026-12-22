@@ -9,7 +9,7 @@ export interface Size {
 
 /** What the grid needs to know about a clip to place it. */
 export interface Sizable {
-  image: Size;
+  media: Size;
 }
 
 /** Where a block sits in the grid, in CSS pixels relative to the grid. */
@@ -36,7 +36,7 @@ export const MIN_TALL = 0.2;
 
 /** Width / height of a clip's image. */
 export function aspectOf(clip: Sizable): number {
-  const size = clip.image;
+  const size = clip.media;
   if (!(size.width > 0) || !(size.height > 0)) return 1;
   return size.width / size.height;
 }

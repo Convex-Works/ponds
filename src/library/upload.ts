@@ -1,30 +1,32 @@
-// Image files dropped onto the library are added to the vault as `file`
-// clips. Each is decoded just far enough to know its size, hashed, and
-// queued in the outbox, so it shows at once; the offscreen document writes
-// it into the folder and makes a display copy where one is needed.
+// Image and video files dropped onto the library are added to the vault as
+// `file` clips. Each is decoded just far enough to know its size (and a
+// video's length and poster), hashed, and queued in the outbox, so it shows
+// at once; the offscreen document writes it into the folder and makes a
+// display copy where one is needed.
 
 import { queueClip } from '../shared/db';
 import { uuidv7 } from '../shared/ids';
-import { imageTypeOf } from '../shared/image';
+import { isVideoType, MAX_VIDEO_BYTES, mediaTypeOf } from '../shared/media';
 import { sha256 } from '../shared/sha256';
-import type { Clip } from '../shared/types';
+import type { Clip, ClipMedia } from '../shared/types';
+import { probeVideo, videoPoster } from '../shared/video';
 import { droppedFilePath, EXTENSIONS } from '../vault/format';
 
-export { formatName, SUPPORTED_FORMATS } from '../shared/image';
+export { formatName, SUPPORTED_FORMATS } from '../shared/media';
 
 /** Files decoded at the same time. */
 const DECODE_CONCURRENCY = 4;
 
-/** How many dragged entries are images we can take (only types are known during a drag). */
-export function countImages(items: Iterable<{ kind: string; type: string }>): number {
+/** How many dragged entries are images or videos we can take (only types are known during a drag). */
+export function countMedia(items: Iterable<{ kind: string; type: string }>): number {
   let n = 0;
-  for (const item of items) if (item.kind === 'file' && imageTypeOf({ type: item.type, name: '' })) n++;
+  for (const item of items) if (item.kind === 'file' && mediaTypeOf({ type: item.type, name: '' })) n++;
   return n;
 }
 
 export interface Rejected {
   name: string;
-  reason: string;
+  reason: 'unsupported' | 'too large' | 'unreadable' | 'unsaved';
 }
 
 export interface UploadHooks {
@@ -41,10 +43,10 @@ export interface UploadResult {
 export function fileClip(
   file: { name: string; size: number },
   type: string,
-  image: { sha256: string; width: number; height: number },
+  media: Omit<ClipMedia, 'path' | 'size'>,
   createdAt: number,
 ): Clip {
-  // `imageTypeOf` only accepts types Ponds can write, so there is always an extension.
+  // `mediaTypeOf` only accepts types Ponds can write, so there is always an extension.
   const extension = EXTENSIONS[type]!;
   return {
     id: uuidv7(createdAt),
@@ -52,13 +54,7 @@ export function fileClip(
     createdAt,
     updatedAt: createdAt,
     note: '',
-    image: {
-      path: droppedFilePath(file.name, extension),
-      sha256: image.sha256,
-      size: file.size,
-      width: image.width,
-      height: image.height,
-    },
+    media: { path: droppedFilePath(file.name, extension), size: file.size, ...media },
     content: '',
   };
 }
@@ -69,9 +65,10 @@ export async function importFiles(files: File[], hooks: UploadHooks): Promise<Up
   const accepted: { file: File; type: string; createdAt: number }[] = [];
   const now = Date.now();
   for (const file of files) {
-    const type = imageTypeOf(file);
-    if (type) accepted.push({ file, type, createdAt: 0 });
-    else rejected.push({ name: file.name, reason: 'not a supported image' });
+    const type = mediaTypeOf(file);
+    if (!type) rejected.push({ name: file.name, reason: 'unsupported' });
+    else if (isVideoType(type) && file.size > MAX_VIDEO_BYTES) rejected.push({ name: file.name, reason: 'too large' });
+    else accepted.push({ file, type, createdAt: 0 });
   }
   // Newest first in the grid, so the first file dropped gets the latest time and leads.
   accepted.forEach((a, i) => (a.createdAt = now + (accepted.length - 1 - i)));
@@ -79,19 +76,25 @@ export async function importFiles(files: File[], hooks: UploadHooks): Promise<Up
   const ids: string[] = [];
   await eachLimited(accepted, DECODE_CONCURRENCY, async ({ file, type, createdAt }) => {
     try {
-      const bitmap = await createImageBitmap(file);
-      const { width, height } = bitmap;
-      bitmap.close();
-      const clip = fileClip(file, type, { sha256: await sha256(file), width, height }, createdAt);
-      await queueClip({ id: clip.id, clip, image: file, queuedAt: Date.now() });
+      const video = isVideoType(type);
+      const [size, poster] = video ? await Promise.all([probeVideo(file), videoPoster(file)]) : [await imageSize(file)];
+      const clip = fileClip(file, type, { sha256: await sha256(file), ...size }, createdAt);
+      await queueClip({ id: clip.id, clip, media: file, ...(poster ? { poster } : {}), queuedAt: Date.now() });
       ids.push(clip.id);
       hooks.added(clip);
     } catch (error) {
       console.warn('[ponds] could not add', file.name, error);
-      rejected.push({ name: file.name, reason: 'couldn’t be read' });
+      rejected.push({ name: file.name, reason: 'unreadable' });
     }
   });
   return { ids, rejected };
+}
+
+async function imageSize(file: Blob): Promise<{ width: number; height: number }> {
+  const bitmap = await createImageBitmap(file);
+  const { width, height } = bitmap;
+  bitmap.close();
+  return { width, height };
 }
 
 /** Runs `task` over `list` with at most `limit` at once, starting them in order. */

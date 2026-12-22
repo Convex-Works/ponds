@@ -15,3 +15,18 @@ interface FileSystemHandle {
 interface Window {
   showDirectoryPicker(options?: { id?: string; startIn?: 'documents'; mode?: 'read' | 'readwrite' }): Promise<FileSystemDirectoryHandle>;
 }
+/** Chromium's frames-from-a-track stream (not in TypeScript's DOM types). */
+declare class MediaStreamTrackProcessor {
+  constructor(init: { track: MediaStreamTrack; maxBufferSize?: number });
+  readonly readable: ReadableStream<VideoFrame>;
+}
+interface MediaTrackConstraints {
+  /** Chrome's legacy constraints, the only way to open a tabCapture stream id. */
+  mandatory?: {
+    chromeMediaSource: 'tab';
+    chromeMediaSourceId: string;
+    maxWidth?: number;
+    maxHeight?: number;
+    maxFrameRate?: number;
+  };
+}

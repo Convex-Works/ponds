@@ -40,6 +40,13 @@ textarea::placeholder{color:#8a8a8a}
 .meta .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .meta .keys{white-space:nowrap;flex:none}
 .err{margin-top:6px;color:#b42318;font-size:11px;line-height:15px}
+.act{display:flex;align-items:center;gap:8px;margin-top:6px;color:#777;font-size:11px;line-height:15px}
+.act button{all:unset;cursor:pointer;color:${INK};font-weight:500;text-decoration:underline;text-underline-offset:2px}
+.act button:focus-visible{outline:1px solid ${INK};outline-offset:2px}
+.act .len{margin-left:auto;font-variant-numeric:tabular-nums}
+.warn{margin-top:6px;color:#777;font-size:11px;line-height:15px}
+.bar.rec{left:0;top:0;bottom:auto;pointer-events:auto;cursor:auto;font-variant-numeric:tabular-nums}
+.bar.fail{background:#fff;color:#b42318;box-shadow:0 0 0 1px #b42318,0 4px 18px rgba(0,0,0,.18)}
 `;
 
 /**

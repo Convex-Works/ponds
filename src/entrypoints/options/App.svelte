@@ -16,10 +16,12 @@
   import XSettings from '@/x/XSettings.svelte';
 
   const PADDING_MAX = 96;
+  const TAB_CAPTURE: Browser.permissions.Permissions = { permissions: ['tabCapture'] };
 
   let padding = $state(DEFAULT_SETTINGS.cropPadding);
   let shortcut = $state<FormattedShortcut | null | undefined>(undefined);
   let usage = $state<number | null>(null);
+  let recording = $state(false);
 
   const vault = createVaultStatus();
   const model = createModel();
@@ -39,6 +41,7 @@
     void getSettings().then((s) => (padding = s.cropPadding));
     const offSettings = watchSettings((s) => (padding = s.cropPadding));
     const offShortcut = watchShortcut((s) => (shortcut = s));
+    void browser.permissions.contains(TAB_CAPTURE).then((granted) => (recording = granted));
     return () => {
       offSettings();
       offShortcut();
@@ -53,6 +56,14 @@
 
   function savePadding() {
     void setSettings({ cropPadding: padding });
+  }
+
+  async function toggleRecording(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    // Asked straight from the click: Chrome only shows the prompt for one.
+    if (input.checked) input.checked = await browser.permissions.request(TAB_CAPTURE);
+    else await browser.permissions.remove(TAB_CAPTURE);
+    recording = input.checked;
   }
 </script>
 
@@ -108,6 +119,21 @@
       <ShortcutKeys {shortcut} unset="No shortcut set" />
       <Button size="sm" onclick={openShortcutSettings}>Change</Button>
     </div>
+  </Section>
+
+  <Section title="Recording">
+    <label class="flex items-center gap-2.5 text-ink">
+      <input type="checkbox" checked={recording} onchange={toggleRecording} class="accent-ink" />
+      Record areas of a page as video
+    </label>
+    <p class="mt-3 max-w-[52ch]">
+      Pick something with the shortcut, then press Record to clip up to a minute of that area as a video. Ponds records
+      only after you press Record, and Chrome shows the tab as shared while it does.
+    </p>
+    <p class="mt-3 max-w-[52ch] text-[13px] text-faint">
+      Chrome will ask to let Ponds “Read and change all your data on all websites”: that is how it words access to a
+      tab’s picture.
+    </p>
   </Section>
 
   <XSettings />

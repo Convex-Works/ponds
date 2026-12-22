@@ -22,7 +22,8 @@ Ponds is a private visual library for what you find on the web. Press a shortcut
 CLIP ANYTHING
 • Press Ctrl+. (Control on a Mac too) on any page and point at an image, a paragraph or a whole section. ↑ widens the selection to what's around it. Drag to draw a box over anything else, such as a video.
 • Add a note if you like, then press Enter. Ponds keeps a picture of what you chose, the page it came from, and the page's text for search.
-• Right-click an image and choose Save Image to Ponds to keep the original at full size.
+• Right-click an image and choose Save Image to Ponds to keep the original at full size. Save Video to Ponds keeps a page's video file the same way.
+• Turn on recording in Settings, and after picking an area press Record to clip up to a minute of it as a video.
 • The toolbar button clips everything on screen, or opens your library.
 • Drop image files onto the library, or put them in the folder yourself.
 
@@ -37,7 +38,7 @@ Your library is a folder you choose, like an Obsidian vault. Clips are ordinary 
 PRIVATE BY DESIGN
 • No account, no telemetry, no analytics. Ponds never uploads your clips, your notes or your searches.
 • Ponds asks for no access to the sites you visit. It runs on a page only when you press the shortcut, click the toolbar button or use the right-click menu, and only in that tab.
-• Ponds goes online for three things: the one-time model download, an image you ask it to save, and, if you turn on X bookmarks, the pictures in your bookmarked posts.
+• Ponds goes online for three things: the one-time model download, an image or video you ask it to save, and, if you turn on X bookmarks, the pictures (and, if you choose, videos) in your bookmarked posts.
 
 X BOOKMARKS (OPTIONAL)
 Turn it on in Settings to clip posts as you bookmark them on X, or to sync all your bookmarks at once (experimental). Ponds asks for access to x.com only when you turn it on, and never sends requests to X itself.
@@ -93,8 +94,9 @@ Ponds saves what the user picks on a web page into a private visual library, a f
 | `unlimitedStorage` | The search model (up to 900 MB, downloaded once), the search index, display copies of large images and clips waiting to be written to the library folder are kept in the browser so search works offline. Together they exceed the default quota. |
 | `offscreen` | Search by meaning runs its model with WebGPU and WebAssembly in an offscreen document, since the service worker can't. The same document writes clips to the user's library folder. |
 | `favicon` | Shows each clip's site icon from Chrome's own favicon cache, so the library never fetches anything from the source site. |
-| `contextMenus` | Adds "Save Image to Ponds" to the right-click menu on images. |
+| `contextMenus` | Adds "Save Image to Ponds" to the right-click menu on images, and "Save Video to Ponds" on videos. |
 | `alarms` | Rescans the library folder every five minutes, so images the user adds, renames or moves in Finder or Explorer appear in the library, and retries clips waiting to be written. |
+| `tabCapture` (optional) | Requested only when the user turns on recording in Settings, never at install. After the user picks an area of a page and presses Record, Ponds records that area of that one tab, for at most a minute, and saves it to their library folder. Chrome shows the tab as shared while it records. |
 | Host permissions (optional: `https://x.com/*`, `https://pbs.twimg.com/*`) | Requested only when the user turns on X bookmarks in Settings, never at install. x.com: to notice when the user bookmarks a post, and to read the bookmarks page during a sync the user starts. pbs.twimg.com: to save the pictures in those posts at full size. |
 
 **Remote code:** No, I am not using remote code. (ONNX Runtime's JavaScript and
@@ -105,7 +107,7 @@ Face are data, not code.)
 none of it, but the store asks for data an extension handles, not only data it
 sends. Tick:
 
-- **Website content:** screenshots, images and text of what the user clips.
+- **Website content:** screenshots, recordings, images, videos and text of what the user clips.
 - **Web history:** the address and title of each page the user clips.
 - **User activity:** with X bookmarks on, Ponds watches X's own responses in
   the x.com tab to notice when the user bookmarks a post.

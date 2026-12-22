@@ -1,6 +1,6 @@
 // Brings the browser's cache in line with the vault folder: finds the image
-// files, reads the clip records, pairs them (reconcile.ts), writes back the
-// records that moved or changed and creates records for new images. A scan
+// and video files, reads the clip records, pairs them (reconcile.ts), writes
+// back the records that moved or changed and creates records for new files. A scan
 // that finds nothing new writes nothing, so watching the folder can't loop.
 //
 // It works in two passes so a large folder shows its clips at once:
@@ -28,10 +28,11 @@ import {
   thumbHashes,
 } from '../shared/db';
 import { uuidv7 } from '../shared/ids';
-import { displayCopy, imageTypeOf, needsDisplayCopy } from '../shared/image';
+import { displayCopy, isVideoType, MAX_VIDEO_BYTES, mediaTypeOf, needsDisplayCopy } from '../shared/media';
 import { emit } from '../shared/messages';
 import { sha256 } from '../shared/sha256';
-import type { Clip, FileEntry } from '../shared/types';
+import type { Clip, ClipMedia, FileEntry } from '../shared/types';
+import { probeVideo, videoPoster } from '../shared/video';
 import { ClipFormatError, CLIP_FILE, clipDir, CLIPS_DIR, isHiddenName, TRASH_DAYS, TRASH_DIR } from './format';
 import { exists, isNotFound, list, removeDir, removeFile, walk } from './fs';
 import { settle, type ReconcilePlan, type RecordRef, type ScannedImage } from './reconcile';
@@ -45,9 +46,10 @@ const BATCH_MS = 500;
 export interface ScanOptions {
   /** Checked between files: true when the scan should stop (another vault opened, or a user edit is waiting). */
   shouldStop?: () => boolean;
-  /** Pixel size of an image; throws when it can't be decoded. */
-  decode?: (blob: Blob) => Promise<{ width: number; height: number }>;
-  displayCopy?: (blob: Blob, width: number, height: number) => Promise<Blob>;
+  /** Pixel size of an image, or size and length (seconds) of a video, by its `type`; throws when it can't be read. */
+  decode?: (blob: Blob, type: string) => Promise<{ width: number; height: number; duration?: number }>;
+  /** A WebP for the grid: an image's display copy, or a video's poster. */
+  displayCopy?: (blob: Blob, width: number, height: number, type: string) => Promise<Blob>;
   /**
    * Hashing progress (pass 2), `total` files to hash. Also `(0, 0)` while
    * pass 1 reads a folder seen for the first time. Never called by a routine
@@ -103,17 +105,20 @@ function sameClip(a: Clip | undefined, b: Clip): boolean {
   return !!a && JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
 }
 
-const isImage = (entry: FileEntry) => entry.width > 0 && entry.height > 0;
+const decodable = (entry: FileEntry) => entry.width > 0 && entry.height > 0;
+const mediaOf = ({ lastModified: _, ...media }: FileEntry): ClipMedia => media;
+const typeOf = (path: string) => mediaTypeOf({ type: '', name: path });
 
 export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions = {}): Promise<ScanResult> {
   const shouldStop = options.shouldStop ?? (() => false);
-  const decode = options.decode ?? decodeSize;
-  const makeCopy = options.displayCopy ?? displayCopy;
+  const decode = options.decode ?? ((blob, type) => (isVideoType(type) ? probeVideo(blob) : decodeSize(blob)));
+  const makeCopy =
+    options.displayCopy ?? ((blob, width, height, type) => (isVideoType(type) ? videoPoster(blob) : displayCopy(blob, width, height)));
   const now = options.now?.() ?? Date.now();
 
   // ── pass 1: list files and records ──
   const cache = new Map((await allFileEntries()).map((entry) => [entry.path, entry]));
-  /** Every image path present, readable or not: their cache entries stay. */
+  /** Every media path present, readable or not: their cache entries stay. */
   const present = new Set<string>();
   /** Readable files, with their stat, waiting to be known. */
   const stats = new Map<string, { file: File; handle: FileSystemFileHandle }>();
@@ -123,14 +128,21 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   for await (const walked of walk(root)) {
     if (shouldStop()) return { changed: [], damaged: 0, stopped: true };
     const { path } = walked;
-    if (!imageTypeOf({ type: '', name: path })) continue;
+    const type = typeOf(path);
+    if (!type) continue;
     present.add(path);
     if (walked.placeholder) {
       if (!stats.has(path)) unreadable.add(path);
       continue;
     }
     try {
-      stats.set(path, { file: await walked.handle.getFile(), handle: walked.handle });
+      const file = await walked.handle.getFile();
+      if (isVideoType(type) && file.size > MAX_VIDEO_BYTES) {
+        present.delete(path);
+        unreadable.delete(path);
+        continue;
+      }
+      stats.set(path, { file, handle: walked.handle });
       unreadable.delete(path); // a real file beats a placeholder listed before it
     } catch (error) {
       if (isNotFound(error)) present.delete(path); // gone while we looked
@@ -143,8 +155,8 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
 
   const outbox = await listOutbox();
   const queued = new Set(outbox.map((entry) => entry.id));
-  // A queued clip's image may already be in the folder (a write cut short): not a new clip.
-  const reserved = new Set(outbox.map((entry) => entry.clip.image.sha256));
+  // A queued clip's file may already be in the folder (a write cut short): not a new clip.
+  const reserved = new Set(outbox.map((entry) => entry.clip.media.sha256));
   const mirror = new Map((await listClips()).map((clip) => [clip.id, clip]));
   const records = new Map<string, ClipRecord>();
   const damaged = new Set<string>();
@@ -166,19 +178,19 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
 
   const recordAt = new Map<string, ClipRecord>();
   for (const record of [...records.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    if (!recordAt.has(record.image.path)) recordAt.set(record.image.path, record);
+    if (!recordAt.has(record.media.path)) recordAt.set(record.media.path, record);
   }
 
-  /** Known images, by path. */
-  const images = new Map<string, FileEntry>();
+  /** Known media files, by path. */
+  const known = new Map<string, FileEntry>();
   /** Files not paired yet (their hash is known). */
   let files: ScannedImage[] = [];
   /** Readable files whose hash isn't known yet: pass 2. */
   const pending = new Set<string>();
   const learned: FileEntry[] = [];
   const know = (entry: FileEntry) => {
-    if (!isImage(entry)) return; // cached so it isn't hashed again, but not a clip
-    images.set(entry.path, entry);
+    if (!decodable(entry)) return; // cached so it isn't hashed again, but not a clip
+    known.set(entry.path, entry);
     files.push({ path: entry.path, sha256: entry.sha256 });
   };
 
@@ -187,10 +199,9 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
     const record = recordAt.get(path);
     if (cached && cached.size === file.size && cached.lastModified === file.lastModified) {
       know(cached);
-    } else if (!cached && record && record.image.size === file.size) {
+    } else if (!cached && record && record.media.size === file.size) {
       // First sight: trust the record. Bytes edited to the very same size while Ponds wasn't looking would be missed.
-      const { sha256: hash, width, height } = record.image;
-      const entry = { path, size: file.size, lastModified: file.lastModified, sha256: hash, width, height };
+      const entry = { ...record.media, size: file.size, lastModified: file.lastModified };
       learned.push(entry);
       know(entry);
     } else {
@@ -200,7 +211,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   // An unreadable file can't be hashed: it still holds the record at its path, as it was.
   for (const path of unreadable) {
     const record = recordAt.get(path);
-    if (record) files.push({ path, sha256: record.image.sha256 });
+    if (record) files.push({ path, sha256: record.media.sha256 });
   }
   await putFileEntries(learned);
   await deleteFileEntries([...cache.keys()].filter((path) => !present.has(path)));
@@ -208,7 +219,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   if (shouldStop()) return { changed: [], damaged: 0, stopped: true };
 
   // ── applying what's settled ──
-  let open: RecordRef[] = [...records.values()].map(({ id, image }) => ({ id, path: image.path, sha256: image.sha256 }));
+  let open: RecordRef[] = [...records.values()].map(({ id, media }) => ({ id, path: media.path, sha256: media.sha256 }));
   const live = new Map<string, Clip>();
   const changed = new Set<string>();
 
@@ -258,7 +269,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
 
     for (const id of plan.unchanged) {
       const record = records.get(id)!;
-      claimed.add(record.image.path);
+      claimed.add(record.media.path);
       resolved.add(id);
       await keepAsIs(record);
     }
@@ -266,25 +277,25 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
       claimed.add(path);
       resolved.add(id);
       await rewrite(id, (record) => {
-        record.image = { ...record.image, path };
+        record.media = { ...record.media, path };
       });
     }
     for (const { id } of plan.edited) {
       const record = records.get(id)!;
-      const entry = images.get(record.image.path);
-      claimed.add(record.image.path);
+      const entry = known.get(record.media.path);
+      claimed.add(record.media.path);
       resolved.add(id);
       if (!entry) await keepAsIs(record);
       else {
         await rewrite(id, (clip) => {
-          clip.image = { path: entry.path, sha256: entry.sha256, size: entry.size, width: entry.width, height: entry.height };
+          clip.media = mediaOf(entry);
         });
       }
     }
     for (const { path, sha256: hash } of plan.created) {
       claimed.add(path);
-      const entry = images.get(path);
-      // While a record is unreadable, an unclaimed image may be its file: fixing the record restores it.
+      const entry = known.get(path);
+      // While a record is unreadable, an unclaimed file may be its own: fixing the record restores it.
       if (!entry || reserved.has(hash) || damaged.size > 0) continue;
       const clip: Clip = {
         id: uuidv7(now),
@@ -292,7 +303,7 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
         createdAt: now,
         updatedAt: now,
         note: '',
-        image: { path, sha256: hash, size: entry.size, width: entry.width, height: entry.height },
+        media: mediaOf(entry),
         content: '',
       };
       await writeRecord(root, clip);
@@ -320,14 +331,14 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
     if (shouldStop()) return { changed: [...changed], damaged: damaged.size, stopped: true };
     const { file } = stats.get(path)!;
     try {
-      const entry = await describe(path, file, decode);
+      const entry = await describe(path, typeOf(path)!, file, decode);
       await putFileEntries([entry]); // at once, so a stopped scan doesn't hash it again
       know(entry);
     } catch (error) {
       if (!isNotFound(error)) {
         unreadable.add(path);
         const record = recordAt.get(path);
-        if (record) files.push({ path, sha256: record.image.sha256 });
+        if (record) files.push({ path, sha256: record.media.sha256 });
       }
     }
     pending.delete(path);
@@ -344,18 +355,20 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   await pruneTrash(root, now);
 
   // ── display copies ──
-  const referenced = new Set([...mirror.values()].map((clip) => clip.image.sha256));
+  const referenced = new Set([...mirror.values()].map((clip) => clip.media.sha256));
   const thumbs = new Set(await thumbHashes());
   await deleteThumbs([...thumbs].filter((hash) => !referenced.has(hash)));
   const thumbed: string[] = [];
   for (const clip of live.values()) {
     if (shouldStop()) break;
-    const { path, sha256: hash, size, width, height } = clip.image;
-    const type = imageTypeOf({ type: '', name: path });
+    const { path, sha256: hash, size, width, height } = clip.media;
+    const type = typeOf(path);
     const handle = stats.get(path)?.handle;
-    if (!type || !handle || thumbs.has(hash) || !mirror.has(clip.id) || !needsDisplayCopy(type, size, width, height)) continue;
+    if (!type || !handle || thumbs.has(hash) || !mirror.has(clip.id)) continue;
+    // A video always needs one: the grid shows its poster.
+    if (!isVideoType(type) && !needsDisplayCopy(type, size, width, height)) continue;
     try {
-      await putThumb(hash, await makeCopy(await handle.getFile(), width, height));
+      await putThumb(hash, await makeCopy(await handle.getFile(), width, height, type));
       thumbs.add(hash);
       thumbed.push(clip.id);
     } catch (error) {
@@ -368,16 +381,16 @@ export async function scan(root: FileSystemDirectoryHandle, options: ScanOptions
   return { changed: [...changed], damaged: damaged.size, stopped: false };
 }
 
-/** Hash and pixel size of a file. Throws when it can't be read; size 0×0 when it isn't a decodable image. */
-async function describe(path: string, file: File, decode: NonNullable<ScanOptions['decode']>): Promise<FileEntry> {
+/** Hash, pixel size and a video's length. Throws when the file can't be read; size 0×0 when it can't be decoded. */
+async function describe(path: string, type: string, file: File, decode: NonNullable<ScanOptions['decode']>): Promise<FileEntry> {
   const hash = await sha256(file);
-  let size = { width: 0, height: 0 };
+  let decoded: Awaited<ReturnType<typeof decode>> = { width: 0, height: 0 };
   try {
-    size = await decode(file);
+    decoded = await decode(file, type);
   } catch {
-    // Not an image after all (or one Chrome can't decode).
+    // Not what its extension says after all (or one Chrome can't decode).
   }
-  return { path, size: file.size, lastModified: file.lastModified, sha256: hash, width: size.width, height: size.height };
+  return { path, size: file.size, lastModified: file.lastModified, sha256: hash, ...decoded };
 }
 
 /** Removes `.ponds/trash/<deletedAtMs>-<id>` entries older than TRASH_DAYS. */

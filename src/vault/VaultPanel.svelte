@@ -52,7 +52,7 @@
       <p role="status">{vault.error ?? 'Checking the library folder…'}</p>
     {:else if status.state === 'none'}
       <p class="text-ink">
-        Ponds keeps your clips as ordinary images in a folder you choose. Open, rename or add images any time.
+        Ponds keeps your clips as ordinary images and videos in a folder you choose. Open, rename or add them any time.
       </p>
       <p class="mt-2">
         A new Ponds folder in Documents works well, or one in iCloud Drive or Dropbox to sync it. Use it from one browser

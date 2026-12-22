@@ -27,10 +27,9 @@ MIT, one package. The code states each rule first (types, names, tests, a short 
 `docs/` holds only the deeper explanation. If the code and a doc disagree, the code wins and the
 doc is updated. The vault format is the exception: see "Documentation".
 
-Alpha is visual-first: every clip is shown as its image, and page content only feeds search and
-embedding. Out of scope for alpha: markers on revisited pages, teams, Firefox, explicit
-collections, video and audio, full-page screenshots, and device sync (a sync service can carry the
-folder).
+Alpha is visual-first: every clip is shown as its image or video, and page content only feeds
+search and embedding. Out of scope for alpha: markers on revisited pages, teams, Firefox, explicit
+collections, audio, full-page screenshots, and device sync (a sync service can carry the folder).
 
 It runs in four kinds of context: scripts injected into pages, the background worker, the
 offscreen document, and the extension pages (library, popup, onboarding, options). The map of how
@@ -41,13 +40,13 @@ Decisions a change must not undo by accident:
 1. The folder is the library, as in Obsidian. IndexedDB holds only what can be rebuilt from the
    folder, plus the outbox. Ponds requires the File System Access API: a browser without it gets
    instructions, with no OPFS fallback and no backup snapshots.
-2. Clip records are JSON in `.ponds/`, and image files stay untouched, metadata included. Vectors
+2. Clip records are JSON in `.ponds/`, and media files stay untouched, metadata included. Vectors
    stay in IndexedDB: a full re-embed after a reinstall is accepted, with quiet progress shown.
 3. Nothing runs on a page until the user acts, so installing shows no warning about reading every
    site: `activeTab` and `scripting`, content scripts with `registration: 'runtime'`, no host
-   permissions. The one opt-in exception is X bookmarks: optional access to x.com and
-   pbs.twimg.com, asked for when the user turns it on, with its scripts registered only while
-   something needs them.
+   permissions. Two opt-in exceptions, each asked for when the user turns it on: X bookmarks
+   (optional access to x.com and pbs.twimg.com, with its scripts registered only while something
+   needs them) and recording (optional `tabCapture`, used only after the user presses Record).
 4. Saving waits for neither the model nor the folder: a clip goes to the outbox, then to the
    folder, then gets embedded.
 5. The selector stays small: plain TypeScript and hand-written CSS in a shadow root, under 100 ms
@@ -164,8 +163,9 @@ Examples:
 
 ## Privacy and permissions
 
-- Ponds makes three kinds of network request: the model download, an image the user asked to save
-  and, with X bookmarks on, the pictures in their posts from pbs.twimg.com. It never calls x.com
+- Ponds makes three kinds of network request: the model download, an image or video the user
+  asked to save and, with X bookmarks on, the pictures in their posts from pbs.twimg.com (and,
+  with X videos on, their videos from video.twimg.com). It never calls x.com
   itself: `x-bridge` watches X's own traffic and a sync scrolls the page. No telemetry, analytics
   or crash reporting. Keep third-party fetches out of extraction (Defuddle's `parse()`, not
   `parseAsync()`) and favicons local.

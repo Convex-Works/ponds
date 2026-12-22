@@ -1,15 +1,16 @@
 <script lang="ts">
-  // Drop image files anywhere on the library to add them. Listens on the
-  // window in the capture phase, so a drop over the search field or an
+  // Drop image and video files anywhere on the library to add them. Listens
+  // on the window in the capture phase, so a drop over the search field or an
   // open clip still lands here.
-  import { formatCount } from './format';
+  import { MAX_VIDEO_BYTES } from '../shared/media';
+  import { formatBytes, formatCount } from './format';
   import { library } from './library.svelte';
   import { route } from './route.svelte';
-  import { countImages, SUPPORTED_FORMATS } from './upload';
+  import { countMedia, SUPPORTED_FORMATS } from './upload';
 
   let depth = 0;
   let over = $state(false);
-  let images = $state(0);
+  let files = $state(0);
 
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
 
@@ -18,13 +19,13 @@
     event.preventDefault();
     depth++;
     over = true;
-    images = countImages(event.dataTransfer!.items);
+    files = countMedia(event.dataTransfer!.items);
   }
 
   function onDragOver(event: DragEvent) {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    event.dataTransfer!.dropEffect = images > 0 ? 'copy' : 'none';
+    event.dataTransfer!.dropEffect = files > 0 ? 'copy' : 'none';
   }
 
   function onDragLeave(event: DragEvent) {
@@ -39,13 +40,13 @@
     event.stopPropagation();
     depth = 0;
     over = false;
-    const files = [...event.dataTransfer!.files];
-    if (!files.length) return;
+    const dropped = [...event.dataTransfer!.files];
+    if (!dropped.length) return;
     // Show where they go: the grid, top, no search.
     route.home();
     library.clearQuery();
     window.scrollTo({ top: 0, behavior: 'instant' });
-    void library.upload(files);
+    void library.upload(dropped);
   }
 
   // The rejected-files note goes away on its own.
@@ -61,6 +62,8 @@
       .map((r) => r.name)
       .join(', ') + (library.rejected.length > 3 ? ` and ${library.rejected.length - 3} more` : ''),
   );
+  const tooLarge = $derived(library.rejected.some((r) => r.reason === 'too large'));
+  const unsupported = $derived(library.rejected.some((r) => r.reason === 'unsupported'));
 </script>
 
 <svelte:window
@@ -74,11 +77,11 @@
   <div class="drop fixed inset-0 z-50 grid place-items-center bg-canvas/90 p-4 sm:p-8" aria-hidden="true">
     <div class="pointer-events-none grid size-full place-items-center border border-dashed border-ink">
       <div class="text-center">
-        {#if images > 0}
-          <p class="text-lg text-ink">Drop to add {formatCount(images, 'image', 'images')}</p>
+        {#if files > 0}
+          <p class="text-lg text-ink">Drop to add {formatCount(files, 'file', 'files')}</p>
           <p class="mt-2 text-xs text-muted">Copied into your library folder.</p>
         {:else}
-          <p class="text-lg text-ink">Only images can be added</p>
+          <p class="text-lg text-ink">Only images and videos can be added</p>
           <p class="mt-2 text-xs text-muted">{SUPPORTED_FORMATS}</p>
         {/if}
       </div>
@@ -88,12 +91,13 @@
 
 <div class="fixed bottom-4 left-4 z-40 flex max-w-sm flex-col gap-2 sm:bottom-8 sm:left-8" aria-live="polite">
   {#if library.uploading > 0}
-    <p class="status">Adding {formatCount(library.uploading, 'image', 'images')}…</p>
+    <p class="status">Adding {formatCount(library.uploading, 'file', 'files')}…</p>
   {/if}
   {#if library.rejected.length}
     <button type="button" class="status text-left" onclick={() => (library.rejected = [])}>
       {library.rejected.length === 1 ? 'Not added' : `${library.rejected.length} files not added`}: {rejectedNames}.
-      <span class="text-muted">Ponds takes {SUPPORTED_FORMATS}.</span>
+      {#if tooLarge}<span class="text-muted">Videos can be up to {formatBytes(MAX_VIDEO_BYTES)}.</span>{/if}
+      {#if unsupported || !tooLarge}<span class="text-muted">Ponds takes {SUPPORTED_FORMATS}.</span>{/if}
     </button>
   {/if}
 </div>
