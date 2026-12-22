@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { clip, fakeDecode, imageBytes, MemoryDirectory, outboxEntry } from './test-helpers';
+import { clip, fakeDecode, fakeDisplayCopy, imageBytes, MemoryDirectory, outboxEntry, videoBytes } from './test-helpers';
 
 vi.mock('../shared/messages', () => ({ emit: vi.fn() }));
 vi.mock('../embedding/queue', () => ({ kickQueue: vi.fn(), onProgress: vi.fn(() => () => {}) }));
@@ -112,6 +112,25 @@ describe('vault service', () => {
     kickVault();
     await whenIdle();
     expect(emit.mock.calls.filter(([type]) => type === 'event/indexing')).toEqual([]);
+  });
+
+  it('clears the unreadable count before the next video poster is ready', async () => {
+    const { startVault, kickVault, whenIdle, vaultStatus, emit } = await load();
+    const path = '.ponds/clips/broken/clip.json';
+    vault.put(path, '{}');
+    const displayCopy = vi.fn(fakeDisplayCopy);
+    startVault({ decode: fakeDecode, displayCopy });
+    await whenIdle();
+    expect((await vaultStatus()).damaged).toBe(1);
+
+    emit.mockClear();
+    vault.put(path, '');
+    vault.put('movie.mp4', videoBytes());
+    kickVault();
+    await whenIdle();
+    expect(emit).toHaveBeenCalledWith('event/vault', { status: expect.objectContaining({ damaged: 0 }) });
+    expect(emit.mock.invocationCallOrder[emit.mock.calls.findIndex(([type]) => type === 'event/vault')])
+      .toBeLessThan(displayCopy.mock.invocationCallOrder[0]!);
   });
 
   it('reports status changes to pages', async () => {

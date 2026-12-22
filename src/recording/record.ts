@@ -56,16 +56,17 @@ export function stopRecording(tabId: number, save: boolean): Promise<SaveResult>
 function record(track: MediaStreamTrack, { tabId, area, viewport, draft }: RequestMessage<'record/start'>): Recording {
   let stop: (save: boolean) => void = () => {};
   const stopped = new Promise<boolean>((resolve) => (stop = resolve));
-  const safety = setTimeout(() => stop(true), SAFETY_MS);
+  const ended = () => {
+    stop(true);
+    void result.then((outcome) => emit('event/recording-ended', { tabId, result: outcome }));
+  };
+  const safety = setTimeout(ended, SAFETY_MS);
   // The tab closed, or sharing was stopped from Chrome's own bar: keep what there
   // is, and tell the selector, which still shows a recording. (`stop()` on our
   // side doesn't fire `ended`.)
   track.addEventListener(
     'ended',
-    () => {
-      stop(true);
-      void result.then((outcome) => emit('event/recording-ended', { tabId, result: outcome }));
-    },
+    ended,
     { once: true },
   );
 
@@ -110,6 +111,7 @@ function record(track: MediaStreamTrack, { tabId, area, viewport, draft }: Reque
   const result = stopped.then(async (save): Promise<SaveResult> => {
     clearTimeout(safety);
     track.stop();
+    if (save) emit('event/recording-stopped', { tabId });
     await reader.cancel().catch(() => {});
     let written = false;
     try {
@@ -126,7 +128,7 @@ function record(track: MediaStreamTrack, { tabId, area, viewport, draft }: Reque
       // A scan would skip it, so it would vanish from the library.
       if (blob.size > MAX_VIDEO_BYTES) return { ok: false, error: 'The recording is over 100 MB. Record a smaller area or a shorter moment.' };
       const image = await poster;
-      const clip = await addToOutbox(draft, { blob, ...size, duration: last.time + lasted, ...(image ? { poster: image } : {}) }, kickVault);
+      const clip = await addToOutbox(draft, { blob, ...size, duration: last.time + lasted, poster: image }, kickVault);
       return { ok: true, id: clip.id };
     } catch (error) {
       console.warn('[ponds] recording failed', draft.id, error);

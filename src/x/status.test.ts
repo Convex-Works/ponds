@@ -12,21 +12,33 @@ describe('syncStatus', () => {
   it('says a sync waits for its tab', () => {
     expect(syncStatus(sync({ paused: true, read: 40, saved: 1 }))).toEqual({
       title: 'Sync paused',
-      detail: 'Go back to the X tab to carry on. 1 clip added',
+      detail: 'Go back to the X tab to carry on. 40 posts read · 1 clip added',
     });
   });
 
   it('counts what could not be saved once it has ended', () => {
-    expect(syncStatus(sync({ state: 'done', saved: 2, failed: 1 }))).toEqual({
-      title: 'X bookmarks synced',
-      detail: '2 clips added · 1 clip couldn’t be saved',
+    expect(syncStatus(sync({ state: 'done', read: 8, saved: 2, failed: 1 }))).toEqual({
+      title: 'Some bookmarks were missed',
+      tone: 'danger',
+      detail: '8 posts read · 2 clips added · 1 clip couldn’t be saved',
     });
   });
 
+  it('does not report a complete import when X sent unreadable posts', () => {
+    expect(syncStatus(sync({ state: 'done', unreadable: 2 }))).toMatchObject({
+      detail: '0 posts read · 0 clips added · 2 posts couldn’t be read', tone: 'danger',
+    });
+  });
+
+  it('keeps the stop reason and counts when the tab closes', () => {
+    expect(syncStatus(sync({ state: 'stopped', error: 'The X tab closed.', read: 1, stills: 1 })).detail)
+      .toBe('The X tab closed. 1 post read · 0 clips added · 1 video kept as a still');
+  });
+
   it('says why a sync failed', () => {
-    expect(syncStatus(sync({ state: 'failed', saved: 3, error: 'X’s rate limit was reached.' }))).toEqual({
+    expect(syncStatus(sync({ state: 'failed', read: 3, saved: 3, error: 'X’s rate limit was reached.' }))).toEqual({
       title: 'Sync didn’t finish',
-      detail: 'X’s rate limit was reached. 3 clips added',
+      detail: 'X’s rate limit was reached. 3 posts read · 3 clips added',
       tone: 'danger',
     });
   });

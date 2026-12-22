@@ -18,13 +18,12 @@ export default defineContentScript({
   // Don't announce ourselves to the page with window.postMessage.
   noScriptStartedPostMessage: true,
   main(): 'started' | 'stopped' | 'unsupported' {
+    window.__pondsNotePanel?.destroy();
     const previous = window.__pondsSelector;
     if (previous?.stopRecording()) return 'stopped';
     if (previous) {
-      const wasActive = previous.active;
       previous.destroy();
-      // A second press closes selection mode; during the "Saved" toast it starts again.
-      if (wasActive) return 'stopped';
+      return 'stopped';
     }
     // The built-in PDF viewer, SVG and XML documents: nothing to pick from.
     if (document.contentType === 'application/pdf' || !document.body || !(document.documentElement instanceof HTMLElement)) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_VIDEO_BYTES } from '../shared/media';
-import { clipKey, missingClips, postSource, videoFile } from './post';
+import { clipsByPost, missingClips, postSource, videoFile } from './post';
 import type { XPost } from './timeline';
 
 const post: XPost = { id: '1', handle: 'ada', name: 'Ada', text: 'Hello\nworld', published: '2025-02-03T10:00:00.000Z', media: [] };
@@ -26,20 +26,31 @@ describe('postSource', () => {
 describe('missingClips', () => {
   it('wants a card for a post with no pictures, once', () => {
     expect(missingClips(post, new Set())).toEqual([null]);
-    expect(missingClips(post, new Set([clipKey({ source: postSource(post) })]))).toEqual([]);
+    expect(missingClips(post, clipsByPost([{ source: postSource(post) }]).get(post.id)!)).toEqual([]);
   });
 
   it('wants each picture not saved yet, and no card', () => {
-    const known = new Set([clipKey({ mediaUrl: media[0]!.url, source: postSource(post) })]);
+    const known = clipsByPost([{ mediaUrl: media[0]!.url, source: postSource(post) }]).get(post.id)!;
     expect(missingClips({ ...post, media }, known)).toEqual([media[1]]);
   });
 
-  it('counts a video as clipped when the library has its still or any of its files', () => {
+  it('keeps distinct bookmarks sharing media and recognizes a renamed author', () => {
+    const saved = clipsByPost([{ mediaUrl: media[0]!.url, source: postSource(post) }]);
+    const second = { ...post, id: '2', media };
+    expect(missingClips(second, saved.get(second.id) ?? new Set())).toEqual(media);
+    const renamed = { ...post, handle: 'other', media };
+    expect(missingClips(renamed, saved.get(renamed.id)!)).toEqual([media[1]]);
+  });
+
+  it('adds a video alongside an existing still only when enabled and no variant is saved', () => {
     const video = { url: 'https://pbs.twimg.com/amplify_video_thumb/1/img/v.jpg', alt: '', video: { duration: 5, variants: [lo, hi] } };
     const withVideo = { ...post, media: [video] };
     expect(missingClips(withVideo, new Set())).toEqual([video]);
     expect(missingClips(withVideo, new Set([video.url]))).toEqual([]);
     expect(missingClips(withVideo, new Set([lo.url]))).toEqual([]);
+    expect(missingClips(withVideo, new Set([video.url]), true)).toEqual([video]);
+    expect(missingClips(withVideo, new Set([lo.url, video.url]), true)).toEqual([]);
+    expect(missingClips(withVideo, new Set([hi.url]), true)).toEqual([]);
   });
 });
 

@@ -1,17 +1,14 @@
 <script lang="ts">
   import { browser } from 'wxt/browser';
   import { getVaultConfig } from '@/shared/db';
-  import { request, type SaveResult } from '@/shared/messages';
+  import { request } from '@/shared/messages';
   import { openExtensionPage } from '@/shared/open-page';
-  import type { PageExtract } from '@/shared/types';
   import Button from '@/shell/Button.svelte';
   import Icon from '@/shell/Icon.svelte';
-  import ProgressBar from '@/shell/ProgressBar.svelte';
   import ShortcutKeys from '@/shell/ShortcutKeys.svelte';
   import Wordmark from '@/shell/Wordmark.svelte';
   import { getSelectionShortcut } from '@/shell/browser';
   import { canCaptureUrl, displayUrl, type FormattedShortcut } from '@/shell/format';
-  import { createModel } from '@/shell/model.svelte';
 
   interface ActiveTab {
     id: number;
@@ -20,95 +17,50 @@
     favicon?: string;
   }
 
-  type ClipState =
-    | { state: 'idle' }
-    | { state: 'saving' }
-    | { state: 'saved'; id: string }
-    | { state: 'error'; message: string };
-
   /** `undefined` until read. Without a vault there is nowhere to clip to. */
   let hasVault = $state<boolean | undefined>(undefined);
   let tab = $state<ActiveTab | null>(null);
-  /** `undefined` while loading or when the background didn't answer; `null` when the page can't be read. */
-  let extract = $state<PageExtract | null | undefined>(undefined);
-  let extracting = $state(true);
   let shortcut = $state<FormattedShortcut | null | undefined>(undefined);
-  let note = $state('');
-  let clip = $state<ClipState>({ state: 'idle' });
+  let error = $state('');
+  let busy = $state(false);
 
-  const model = createModel();
-
-  const modelLine = $derived(
-    `Setting up search${model.summary.percent === null ? '' : `, ${model.summary.percent}%`}. You can keep clipping.`,
-  );
-  const capturable = $derived(tab !== null && canCaptureUrl(tab.url) && extract !== null);
-  const meta = $derived(extract?.meta);
-  const title = $derived(meta?.title || tab?.title || '');
-  const favicon = $derived(tab?.favicon || meta?.favicon);
+  const capturable = $derived(tab && canCaptureUrl(tab.url));
 
   async function init() {
     void getSelectionShortcut().then((s) => (shortcut = s));
     hasVault = !!(await getVaultConfig().catch(() => undefined));
-    if (!hasVault) {
-      extracting = false;
-      return;
-    }
+    if (!hasVault) return;
     const [active] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (active?.id === undefined) {
-      extracting = false;
-      extract = null;
-      return;
+    if (active?.id !== undefined) {
+      tab = { id: active.id, url: active.url ?? '', title: active.title ?? '', favicon: active.favIconUrl };
     }
-    tab = { id: active.id, url: active.url ?? '', title: active.title ?? '', favicon: active.favIconUrl };
-    if (!canCaptureUrl(tab.url)) {
-      extracting = false;
-      return;
-    }
-    try {
-      extract = await request('page/extract', { to: 'background', tabId: tab.id });
-    } catch {
-      extract = undefined; // keep the actions; the page may still be clippable
-    }
-    extracting = false;
   }
   void init();
 
-  async function selectOnPage() {
-    if (!tab) return;
+  async function capture(mode: 'page' | 'select') {
+    if (!tab || busy) return;
+    busy = true;
     try {
-      await request('capture/start', { to: 'background', tabId: tab.id });
-    } finally {
+      if (mode === 'page') {
+        const [injection] = await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['/content-scripts/page.js'] });
+        if (injection?.result === 'recording') {
+          busy = false;
+          error = 'Finish recording before clipping the visible page.';
+          return;
+        }
+      } else {
+        await request('capture/start', { to: 'background', tabId: tab.id });
+      }
       window.close();
+    } catch {
+      busy = false;
+      error = 'Ponds couldn’t open on this page. Try again.';
     }
   }
 
-  async function clipPage() {
-    if (!tab || clip.state === 'saving') return;
-    clip = { state: 'saving' };
-    let result: SaveResult | undefined;
+  async function openLibrary() {
     try {
-      result = await request('capture/page', { to: 'background', tabId: tab.id, note: note.trim() });
-    } catch (error) {
-      result = { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-    if (result?.ok) {
-      clip = { state: 'saved', id: result.id };
-      note = '';
-    } else {
-      clip = { state: 'error', message: result?.error || 'The page wasn’t saved.' };
-    }
-  }
-
-  function onNoteKeydown(event: KeyboardEvent) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      void clipPage();
-    }
-  }
-
-  async function openLibrary(clipId?: string) {
-    try {
-      await request('library/open', { to: 'background', ...(clipId ? { clipId } : {}) });
+      await request('library/open', { to: 'background' });
     } finally {
       window.close();
     }
@@ -145,49 +97,37 @@
     </div>
   </header>
 
-  {#if model.status?.state === 'downloading' || model.status?.state === 'loading'}
-    <div class="border-b border-rule">
-      <ProgressBar value={model.summary.percent} label="Setting up search" thickness={1} />
-      <p class="px-4 py-1.5 text-xxs text-muted">{modelLine}</p>
-    </div>
-  {:else if model.status?.state === 'error'}
-    <div class="flex items-center justify-between gap-2 border-b border-rule py-1.5 pr-2 pl-4 text-xxs">
-      <span class="text-danger">Search couldn’t be set up.</span>
-      <Button variant="quiet" size="sm" onclick={() => model.load()}>Retry</Button>
-    </div>
-  {/if}
-
   {#if hasVault === false}
     <section class="p-4">
       <p class="font-medium text-ink">Choose a folder to start clipping</p>
       <Button variant="primary" size="lg" block class="mt-3" onclick={openOnboarding}>Choose a folder</Button>
     </section>
   {:else}
-    <section class="px-4 pt-4 pb-3" aria-busy={extracting}>
+    <section class="px-4 pt-4 pb-3" aria-busy={!tab}>
       {#if tab}
         <div class="flex items-start gap-2.5">
-          {#if favicon}
-            <img src={favicon} alt="" class="mt-[2px] size-4 shrink-0" />
+          {#if tab.favicon}
+            <img src={tab.favicon} alt="" class="mt-[2px] size-4 shrink-0" />
           {:else}
             <span class="mt-[2px] size-4 shrink-0 rounded-[2px] bg-surface"></span>
           {/if}
           <div class="min-w-0">
-            <h1 class="line-clamp-2 text-[14px] leading-[1.35] font-medium text-ink" title={title}>
-              {title || displayUrl(tab.url)}
+            <h1 class="line-clamp-2 text-[14px] leading-[1.35] font-medium text-ink" title={tab.title}>
+              {tab.title || displayUrl(tab.url)}
             </h1>
-            {#if title}
+            {#if tab.title}
               <p class="mt-0.5 truncate text-[12px] text-muted" title={tab.url}>{displayUrl(tab.url, 40)}</p>
             {/if}
           </div>
         </div>
-      {:else if extracting}
+      {:else}
         <div class="flex items-center gap-2.5">
           <span class="size-4 rounded-[2px] bg-surface"></span>
           <span class="h-3.5 w-48 bg-surface"></span>
         </div>
       {/if}
 
-      {#if !capturable && !extracting}
+      {#if tab && !capturable}
         <div class="mt-4 border-t border-rule pt-3">
           <p class="font-medium text-ink">Ponds can’t clip this page</p>
           <p class="mt-1 text-[12px] leading-[1.45] text-muted">
@@ -201,44 +141,26 @@
       <div class="border-t border-rule px-2 py-1.5">
         <button
           type="button"
-          class="flex h-9 w-full items-center gap-2.5 rounded-card px-2 text-left text-ink hover:bg-surface"
-          onclick={selectOnPage}
+          class="flex h-10 w-full items-center gap-2.5 rounded-card px-2 text-left text-ink motion-safe:transition-colors hover:bg-surface"
+          disabled={busy}
+          onclick={() => capture('select')}
         >
           <Icon name="select" />
           <span class="flex-1">Select on page</span>
           <ShortcutKeys {shortcut} size="sm" unset="" />
         </button>
+        <button
+          type="button"
+          class="flex h-10 w-full items-center gap-2.5 rounded-card px-2 text-left text-ink motion-safe:transition-colors hover:bg-surface"
+          disabled={busy}
+          onclick={() => capture('page')}
+        >
+          <Icon name="page" />
+          Clip visible page
+        </button>
+        {#if error}<p class="px-2 py-1 text-[12px] text-danger" role="alert">{error}</p>{/if}
       </div>
-
-      <footer class="border-t border-rule p-4">
-        {#if clip.state === 'saved'}
-          <div class="flex h-10 items-center justify-between gap-3">
-            <span class="flex items-center gap-1.5 font-medium text-ink"><Icon name="check" /> Saved to Ponds</span>
-            <Button variant="secondary" onclick={() => clip.state === 'saved' && openLibrary(clip.id)}
-              >Open in library</Button
-            >
-          </div>
-        {:else}
-          <label class="sr-only" for="note">Note</label>
-          <textarea
-            id="note"
-            bind:value={note}
-            onkeydown={onNoteKeydown}
-            rows="2"
-            placeholder="Add a note (optional)"
-            disabled={clip.state === 'saving'}
-            class="block w-full resize-none rounded-card border border-rule bg-canvas px-2.5 py-2 text-[13px] leading-[1.4] text-ink placeholder:text-faint focus:border-ink focus:outline-none"
-            {@attach (node) => node.focus()}
-          ></textarea>
-          {#if clip.state === 'error'}
-            <p class="mt-2 text-[12px] text-danger" role="alert">{clip.message}</p>
-          {/if}
-          <Button variant="primary" size="lg" block class="mt-2.5" disabled={clip.state === 'saving'} onclick={clipPage}>
-            {clip.state === 'saving' ? 'Saving…' : clip.state === 'error' ? 'Try again' : 'Clip visible page'}
-          </Button>
-        {/if}
-      </footer>
-    {:else if !extracting}
+    {:else if tab}
       <footer class="border-t border-rule p-4">
         <Button variant="secondary" size="lg" block onclick={() => openLibrary()}>Open library</Button>
       </footer>

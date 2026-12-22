@@ -3,7 +3,7 @@
 //
 //   selector (page) ──capture/save──────────────► background ──► outbox (IndexedDB)
 //   selector, media script (page) ──capture/video, capture/record*──► background
-//   popup ──capture/start, capture/page, page/extract──► background
+//   popup, page script ──capture/start, capture/page──► background
 //   x-watch (x.com) ──x/bookmarked, x/page, x/tick──► background
 //   background, pages ──vault/*, clip/*, model/*, embed/query──► offscreen
 //   background ──record/*──► offscreen, which records the tab and queues the clip
@@ -17,7 +17,7 @@
 import { browser } from 'wxt/browser';
 import type { Draft } from '../background/capture/outbox';
 import type { XPost } from '../x/timeline';
-import type { Anchor, ElementContext, PageExtract, PageMeta, Rect } from './types';
+import type { Anchor, ElementContext, PageMeta, Rect } from './types';
 
 export type ModelState =
   | 'idle' // not loaded, nothing happening
@@ -71,6 +71,8 @@ export type IndexingProgress =
 
 /** A sync of the user's X bookmarks. Lasts until the browser closes. */
 export interface XSync {
+  unreadable?: number;
+  stills?: number;
   state: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
   /** Posts X has sent, then clips added and clips that couldn't be, so far. */
   read: number;
@@ -84,6 +86,7 @@ export interface XSync {
 
 /** What became of one bookmarked post. */
 export interface XClipped {
+  stills?: number;
   saved: number;
   failed: number;
   /** The first clip it added. */
@@ -111,7 +114,6 @@ export interface Requests {
   'capture/save': {
     to: 'background';
     kind: 'element' | 'region';
-    note: string;
     rect: Rect;
     /** `innerWidth`/`innerHeight` at save time, to map CSS pixels onto the screenshot. */
     viewport: { width: number; height: number };
@@ -120,14 +122,13 @@ export interface Requests {
     response: SaveResult;
   };
   /**
-   * "Save Image to Ponds" from the context menu, sent by the injected image
-   * script. The background fetches the original; when it can't, it crops a
-   * screenshot around `rect` instead. Answers as soon as the item is certain
-   * to be saved, so the note panel can show at once.
+   * The selector or context menu asks for the original image, with a
+   * screenshot of `rect` as a fallback. The response means it is safe to
+   * show UI again. `clip/saving` confirms storage.
    */
   'capture/image': {
     to: 'background';
-    /** The image's URL, as the context menu reported it. */
+    /** The image's URL. */
     src: string;
     /** The image on screen in viewport CSS pixels, or null when it couldn't be found. */
     rect: Rect | null;
@@ -136,23 +137,21 @@ export interface Requests {
     anchor?: Anchor;
     response: SaveResult;
   };
-  /** Sets a clip's note (the note panel after "Save Image to Ponds"). Waits for a save still in progress. */
+  /** Adds the comment from the confirmation panel. */
   'clip/note': { to: 'background'; id: string; note: string; response: boolean };
   /**
    * Save a page's video file as is ("Save video" in the selector, "Save Video
-   * to Ponds" from the context menu). Answers once the screenshot for its
-   * poster is taken; `clip/saving` then waits for the download.
+   * to Ponds" from the context menu). Answers immediately; `clip/saving` then waits for the download.
    */
   'capture/video': {
     to: 'background';
     /** The video's http(s) URL. */
     src: string;
-    note: string;
     context: ElementContext;
     anchor?: Anchor;
     response: SaveResult;
   };
-  /** How a save that answered early (`capture/video`) ended. */
+  /** Confirms storage after a screenshot, image or video capture returned its id. */
   'clip/saving': { to: 'background'; id: string; response: SaveResult };
   /**
    * Start recording an area of the sender's tab (Record in the selector).
@@ -160,7 +159,6 @@ export interface Requests {
    */
   'capture/record': {
     to: 'background';
-    note: string;
     /** The area in viewport CSS pixels. */
     rect: Rect;
     viewport: { width: number; height: number };
@@ -172,9 +170,7 @@ export interface Requests {
   /** End the sender tab's recording, saving it or not. */
   'capture/record/stop': { to: 'background'; save: boolean; response: SaveResult };
   /** Clip the whole visible page (popup "Clip visible page"). */
-  'capture/page': { to: 'background'; tabId: number; note: string; response: SaveResult };
-  /** Run Defuddle on a tab and return what it found (popup metadata). `null` when the page can't be read. */
-  'page/extract': { to: 'background'; tabId: number; response: PageExtract | null };
+  'capture/page': { to: 'background'; response: SaveResult };
   /** Open the library, or focus it if it is already open. Optionally on one clip. */
   'library/open': { to: 'background'; clipId?: string; response: void };
   /** Make sure the offscreen document exists. Pages call this before talking to it. */
@@ -182,7 +178,7 @@ export interface Requests {
   /** A post was bookmarked on X, without `post` if X's page never showed it to Ponds. `null`: clipping these is off. */
   'x/bookmarked': { to: 'background'; post?: XPost; response: XClipped | null };
   /** X sent a page of the bookmarks list. `end`: it's the last. */
-  'x/page': { to: 'background'; posts: XPost[]; end: boolean; error?: string; response: void };
+  'x/page': { to: 'background'; posts: XPost[]; end: boolean; unreadable?: number; error?: string; response: void };
   /** The sync this tab is scrolling, if any. Answers after the pages already sent are saved. */
   'x/tick': { to: 'background'; hidden: boolean; stalled: boolean; response: XSync | null };
   'x/sync/status': { to: 'background'; response: XSync };
@@ -232,6 +228,8 @@ export interface Events {
   'event/vault': { status: VaultStatus };
   'event/indexing': { progress: IndexingProgress };
   'event/x-sync': { sync: XSync };
+  /** The track is closed. Showing the loader now can't put it in the recording. */
+  'event/recording-stopped': { tabId: number };
   /** A recording ended on its own (the tab closed, or Chrome's "Stop sharing"). The background passes it to the tab. */
   'event/recording-ended': { tabId: number; result: SaveResult };
 }

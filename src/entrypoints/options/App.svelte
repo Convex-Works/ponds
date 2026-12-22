@@ -127,8 +127,8 @@
       Record areas of a page as video
     </label>
     <p class="mt-3 max-w-[52ch]">
-      Pick something with the shortcut, then press Record to clip up to a minute of that area as a video. Ponds records
-      only after you press Record, and Chrome shows the tab as shared while it does.
+      Drag over an area, then press Record or Alt+Enter to record up to a minute.
+      Press Alt+Enter again to save, or Alt+Esc to discard. Chrome shows the tab as shared while Ponds records.
     </p>
     <p class="mt-3 max-w-[52ch] text-[13px] text-faint">
       Chrome will ask to let Ponds “Read and change all your data on all websites”: that is how it words access to a

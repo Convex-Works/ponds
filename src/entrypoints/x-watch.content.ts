@@ -5,7 +5,7 @@
 import { browser } from 'wxt/browser';
 import { on, request, type XSync } from '@/shared/messages';
 import { clippedStatus, syncStatus } from '@/x/status';
-import type { XPost } from '@/x/timeline';
+import { initialBookmarks, type XPost, type XTimeline } from '@/x/timeline';
 import { showToast, type Toast, type ToastContent } from '@/x/toast';
 
 /** A gentle pace: each step can cost X one page. */
@@ -26,6 +26,7 @@ export default defineContentScript({
   noScriptStartedPostMessage: true,
   main() {
     let lastPage = Date.now();
+    let firstPage: XTimeline | undefined;
     let syncToast: Toast | undefined;
 
     function showSync(sync: XSync): void {
@@ -61,10 +62,10 @@ export default defineContentScript({
 
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.origin !== location.origin || event.data?.channel !== 'ponds:x') return;
-      const { type, post, posts, end, error } = event.data;
+      const { type, post, posts, end, unreadable, error } = event.data;
       if (type === 'bookmarked') void acknowledge(post);
       if (type === 'page') {
-        void request('x/page', { to: 'background', posts, end, error })
+        void request('x/page', { to: 'background', posts, end, unreadable, error })
           .catch(() => {}) // Ponds was reloaded: this page has to be, too.
           .finally(() => (lastPage = Date.now()));
       }
@@ -82,9 +83,40 @@ export default defineContentScript({
       // Not a sync's tab, or Ponds was reloaded. No answer at all is the worker restarting: ask again.
       if (sync === null || !browser.runtime?.id) return;
       if (sync) showSync(sync);
+      if (sync && firstPage) {
+        const { posts, end, unreadable, recognized } = firstPage;
+        firstPage = undefined;
+        await request('x/page', {
+          to: 'background', posts, end, unreadable,
+          error: recognized ? undefined : 'Ponds couldn’t read the first page of bookmarks.',
+        });
+        lastPage = Date.now();
+        if (end || !recognized) return;
+      }
       if (!hidden) scrollToEnd();
       setTimeout(() => void follow(), SCROLL_MS);
     }
-    void follow();
+    // X can remove the initial bookmark data before DOMContentLoaded.
+    if (['/i/history', '/i/bookmarks'].includes(location.pathname) && document.readyState === 'loading') {
+      let script: HTMLScriptElement | undefined;
+      const observer = new MutationObserver((changes) => {
+        for (const change of changes) {
+          for (const node of change.addedNodes) {
+            const parent = node instanceof HTMLScriptElement ? node : node.parentElement;
+            if (parent instanceof HTMLScriptElement && parent.textContent.includes('bookmark_timeline_v2')) {
+              // Keep the node: the HTML parser may still be appending text to it.
+              script = parent;
+              return observer.disconnect();
+            }
+          }
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', () => {
+        observer.disconnect();
+        if (script) firstPage = initialBookmarks(script.textContent);
+        void follow();
+      }, { once: true });
+    } else void follow();
   },
 });

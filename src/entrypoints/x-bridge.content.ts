@@ -3,12 +3,11 @@
 // here, since saying "bookmark this" tells X only the post's id, and the rest
 // goes to x-watch by `postMessage`. Registered by background/x.ts.
 
-import { parseTimeline, type XPost } from '@/x/timeline';
+import { isBookmarkTimeline, parseTimeline, type XPost } from '@/x/timeline';
 
 const REMEMBERED_POSTS = 2000;
 // What X's web app calls these, in its current version and the one before.
 const BOOKMARK_ADDED = new Set(['bookmarkStateAddMutation', 'CreateBookmark']);
-const BOOKMARK_LISTS = new Set(['bookmarkSearchQuery', 'bookmarkCollectionQuery', 'Bookmarks', 'BookmarkFolderTimeline', 'BookmarkSearchTimeline']);
 
 export default defineContentScript({
   registration: 'runtime',
@@ -36,7 +35,7 @@ export default defineContentScript({
     }
 
     function timeline(operation: string, status: number, body: unknown): void {
-      const { posts: found, end, recognized } = parseTimeline(body);
+      const { posts: found, end, recognized, unreadable } = parseTimeline(body);
       for (const post of found) {
         posts.delete(post.id); // back in at the newest end
         posts.set(post.id, post);
@@ -45,10 +44,10 @@ export default defineContentScript({
         if (posts.size <= REMEMBERED_POSTS) break;
         posts.delete(oldest);
       }
-      if (!BOOKMARK_LISTS.has(operation)) return;
+      if (!isBookmarkTimeline(operation, body)) return;
       const ok = status >= 200 && status < 300;
       const error = !ok ? (status === 429 ? 'X’s rate limit was reached. Try again later.' : `X answered with an error (${status}).`) : recognized ? undefined : 'X sent something Ponds couldn’t read.';
-      publish({ type: 'page', posts: found, end, ...(error ? { error } : {}) });
+      publish({ type: 'page', posts: found, end, unreadable, ...(error ? { error } : {}) });
     }
 
     /** Never lets a failure here reach X's own code. */

@@ -6,16 +6,14 @@ import type { Rect } from '@/shared/types';
 const QUALITY = 0.9;
 
 /**
- * `captureVisibleTab` as a decoded bitmap. Chromium allows about two calls a
+ * `captureVisibleTab` as a PNG data URL. Chromium allows about two calls a
  * second per extension, so a quota error is retried a few times.
  */
-export async function captureViewport(windowId: number): Promise<ImageBitmap> {
+export async function captureViewport(windowId: number): Promise<string> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: 'png' });
-      const blob = await (await fetch(dataUrl)).blob();
-      return await createImageBitmap(blob);
+      return await browser.tabs.captureVisibleTab(windowId, { format: 'png' });
     } catch (error) {
       lastError = error;
       if (!/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(String((error as Error)?.message ?? error))) break;
@@ -23,6 +21,10 @@ export async function captureViewport(windowId: number): Promise<ImageBitmap> {
     }
   }
   throw lastError;
+}
+
+export async function decodeViewport(dataUrl: string): Promise<ImageBitmap> {
+  return createImageBitmap(await (await fetch(dataUrl)).blob());
 }
 
 /** Encodes the whole bitmap, or a region of it in image pixels, as WebP. */

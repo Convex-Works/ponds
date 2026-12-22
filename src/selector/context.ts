@@ -35,21 +35,6 @@ export function elementAnchor(element: Element): Anchor {
 }
 
 /**
- * The video an element is or holds, when exactly one is on screen and it
- * plays from a file Ponds can download, not a stream (blob:, MediaSource).
- */
-export function videoFile(element: Element): { video: HTMLVideoElement; src: string } | undefined {
-  const onScreen = (video: HTMLVideoElement) => {
-    const r = video.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
-  };
-  const videos = element instanceof HTMLVideoElement ? [element] : [...element.querySelectorAll('video')].filter(onScreen);
-  const video = videos.length === 1 ? videos[0] : undefined;
-  const src = video?.currentSrc || video?.src || '';
-  return video && /^https?:/i.test(src) ? { video, src } : undefined;
-}
-
-/**
  * For a dragged rectangle: the text whose lines sit inside it, the media it
  * overlaps and the headings above its top edge. Subtrees whose box lies
  * wholly outside are skipped, so large pages stay quick.

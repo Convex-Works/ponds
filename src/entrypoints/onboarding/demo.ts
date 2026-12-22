@@ -12,9 +12,9 @@ export type Phase =
   | 'drag-start' // pointer down at the corner of a chart
   | 'drag' // a box is drawn over the chart
   | 'click' // selection made, composer opens
-  | 'typing' // a note is typed
   | 'enter' // Enter saves
   | 'saved' // toast
+  | 'typing' // optional comment
   | 'library'; // the item lands in the library
 
 export interface Beat {
@@ -37,9 +37,9 @@ export const SCRIPTS: Record<Variant, Beat[]> = {
     { phase: 'hover-image', ms: 1000 },
     { phase: 'widen', ms: 1100 },
     { phase: 'click', ms: 450 },
-    { phase: 'typing', ms: NOTES.point.length * TYPE_MS + 450 },
     { phase: 'enter', ms: 350 },
-    { phase: 'saved', ms: 1100 },
+    { phase: 'saved', ms: 450 },
+    { phase: 'typing', ms: NOTES.point.length * TYPE_MS + 450 },
     { phase: 'library', ms: 2200 },
   ],
   drag: [
@@ -48,9 +48,9 @@ export const SCRIPTS: Record<Variant, Beat[]> = {
     { phase: 'drag-start', ms: 800 },
     { phase: 'drag', ms: 1100 },
     { phase: 'click', ms: 400 },
-    { phase: 'typing', ms: NOTES.drag.length * TYPE_MS + 450 },
     { phase: 'enter', ms: 350 },
-    { phase: 'saved', ms: 1100 },
+    { phase: 'saved', ms: 450 },
+    { phase: 'typing', ms: NOTES.drag.length * TYPE_MS + 450 },
     { phase: 'library', ms: 2200 },
   ],
 };
@@ -71,10 +71,10 @@ export function stepOf(phase: Phase): number {
     case 'drag':
       return 1;
     case 'click':
-    case 'typing':
     case 'enter':
       return 2;
     case 'saved':
+    case 'typing':
     case 'library':
       return 3;
   }

@@ -2,6 +2,30 @@
 // to run in X's page (entrypoints/x-bridge.content.ts). X's internal format
 // changes, so anything unrecognised is reported, never taken for the end of a list.
 
+const BOOKMARK_LISTS = new Set(['BookmarkTimeline', 'bookmarkSearchQuery', 'bookmarkCollectionQuery', 'Bookmarks', 'BookmarkFolderTimeline', 'BookmarkSearchTimeline']);
+
+/** X can rename the operation while keeping the same bookmark response. */
+export function isBookmarkTimeline(operation: string, body: unknown): boolean {
+  return BOOKMARK_LISTS.has(operation) || !!(body as Json | null)?.data?.bookmark_timeline_v2?.timeline;
+}
+
+/** History ships the first page as a JSON string inside an inline script. Decode only that string. */
+export function initialBookmarks(script: string): XTimeline | undefined {
+  const start = script.indexOf('"{\\"data\\":{\\"bookmark_timeline_v2\\":{');
+  if (start < 0) return;
+  for (let i = start + 1; i < script.length; i++) {
+    if (script[i] === '\\') i++;
+    else if (script[i] === '"') {
+      try {
+        return parseTimeline(JSON.parse(JSON.parse(script.slice(start, i + 1))));
+      } catch {
+        break;
+      }
+    }
+  }
+  return { posts: [], end: false, recognized: false };
+}
+
 export interface XPost {
   id: string;
   handle: string;
@@ -33,6 +57,8 @@ export interface XTimeline {
   end: boolean;
   /** The response held a timeline at all. */
   recognized: boolean;
+  /** A visible tweet that no longer matches our parser. Deleted posts don’t count. */
+  unreadable?: number;
 }
 
 type Json = Record<string, any>;
@@ -57,7 +83,7 @@ function parsePost(result: Json | undefined): XPost | undefined {
   const author = tweet.core?.user_results?.result;
   const user = author?.user ?? author;
   const handle = user?.core?.screen_name ?? user?.legacy?.screen_name;
-  const raw = tweet.note_tweet?.note_tweet_results?.result?.text ?? tweet.full_text ?? legacy.full_text;
+  const raw = tweet.note_tweet?.note_tweet_results?.result?.text ?? tweet.details?.full_text ?? tweet.full_text ?? legacy.full_text;
   if (!/^\d+$/.test(tweet.rest_id ?? '') || !/^\w{1,15}$/.test(handle ?? '') || typeof raw !== 'string') return;
 
   const list: Json[] = tweet.media_entities2 ?? legacy.extended_entities?.media ?? legacy.entities?.media ?? [];
@@ -76,7 +102,7 @@ function parsePost(result: Json | undefined): XPost | undefined {
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
     .trim();
-  const created = Date.parse(tweet.created_at ?? legacy.created_at);
+  const created = tweet.details?.created_at_ms != null ? Number(tweet.details.created_at_ms) : Date.parse(tweet.created_at ?? legacy.created_at);
 
   return {
     id: tweet.rest_id,
@@ -91,6 +117,7 @@ function parsePost(result: Json | undefined): XPost | undefined {
 export function parseTimeline(body: unknown): XTimeline {
   const posts = new Map<string, XPost>();
   let recognized = false;
+  let unreadable = 0;
   let addedEntries = false;
   let entries = 0;
   let terminated = false;
@@ -103,6 +130,7 @@ export function parseTimeline(body: unknown): XTimeline {
     if (node.tweet_results) {
       const post = parsePost(node.tweet_results.result);
       if (post) posts.set(post.id, post);
+      else if (unwrap(node.tweet_results.result)) unreadable++;
       return;
     }
     for (const child of Object.values(node)) collect(child, depth + 1);
@@ -131,5 +159,5 @@ export function parseTimeline(body: unknown): XTimeline {
 
   visit(body, 0);
   // A page of nothing but cursors is how a list ends.
-  return { posts: [...posts.values()], end: terminated || (addedEntries && entries === 0), recognized };
+  return { posts: [...posts.values()], end: terminated || (addedEntries && entries === 0), recognized, ...(unreadable ? { unreadable } : {}) };
 }

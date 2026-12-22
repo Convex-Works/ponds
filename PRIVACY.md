@@ -1,6 +1,6 @@
 # Ponds privacy policy
 
-Effective 15 November 2026.
+Effective 18 November 2026.
 
 Ponds is a browser extension that saves what you pick on web pages into a
 library folder on your computer. It has no account, no server and no
@@ -11,8 +11,8 @@ analytics. Convex Works, who make Ponds, receive nothing from it.
 When you clip something, Ponds keeps:
 
 - the image or video: a screenshot of what you picked, a recording of an
-  area when you press **Record**, or the original file when you use **Save
-  Image to Ponds**, **Save Video to Ponds** or **Save video**
+  area when you press **Record**, or the original file when you save an
+  image or video directly
 - the address, title and icon of the page, and details it states about itself
   (author, date, description, site name)
 - the page's main text, so you can search for it
@@ -35,8 +35,7 @@ This is off until you turn it on in Settings, which asks for access to tab
 capture. Chrome words that access as "Read and change all your data on all
 websites". Ponds uses it only after you press **Record**, only for the tab
 you're in and for at most a minute, and Chrome shows the tab as shared while
-it records. The recording is the area you picked, without sound, and it goes
-into your folder like any other clip.
+it records. The video shows the area you picked, without sound.
 
 ## X bookmarks
 
